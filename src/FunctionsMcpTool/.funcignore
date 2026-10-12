@@ -1,0 +1,5 @@
+.venv
+.azure
+__pycache__
+local.settings.json
+tests
