@@ -12,10 +12,12 @@ Website chat → safety check → live technician calendars → SMS to the techn
 [![MCP](https://img.shields.io/badge/MCP-8%20tools-111)](#the-mcp-tools)
 [![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](#quick-start)
 [![Tests](https://img.shields.io/badge/tests-43%20passing-22c55e)](#testing)
-[![Last commit](https://img.shields.io/github/last-commit/Ray-Khosravi/full-ai-customer-service-handling?color=4f8cff)](https://github.com/Ray-Khosravi/full-ai-customer-service-handling/commits/main)
+[![Last commit](https://img.shields.io/github/last-commit/amir-khosravi/AI-Receptionist?color=4f8cff)](https://github.com/amir-khosravi/AI-Receptionist/commits/main)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE.md)
 
 </div>
+
+> **Background:** This project was built by Amirreza Khosravi as the first version of an AI customer-service assistant for a friend planning a consulting business for field-service companies (plumbing, electrical, HVAC, repair). It is shared here with his permission.
 
 ---
 
@@ -23,7 +25,7 @@ Website chat → safety check → live technician calendars → SMS to the techn
 
 Every plumber, electrician and HVAC company loses jobs the same way: the phone rings while the technician is under a sink, the website form goes to an inbox nobody checks, and the customer books the next company that answers. This project turns a website chat widget into a **24/7 receptionist that dispatches real technicians** — reading their real calendars, texting them, and confirming with the customer — while the business owner does nothing but keep their Outlook calendar up to date.
 
-Built for **Nexroza Plumbing (Toronto)**; designed so any field-service business can fork it.
+This is a reference implementation for field-service businesses such as plumbing, electrical, HVAC and appliance repair. It is currently set up for Eastern Time and Canadian postal codes; adapting it to another region means changing the timezone and the service-area matching (`nexroza/util.py`, `nexroza/matching.py`).
 
 ## What a customer sees (real transcript from the end-to-end test)
 
@@ -128,8 +130,8 @@ stateDiagram-v2
 ## Quick start
 
 ```bash
-git clone https://github.com/Ray-Khosravi/full-ai-customer-service-handling
-cd full-ai-customer-service-handling
+git clone https://github.com/amir-khosravi/AI-Receptionist
+cd AI-Receptionist
 cp deploy.env.example deploy.env        # your resource names (git-ignored)
 
 # 1) infrastructure + function app (Azure Developer CLI)
