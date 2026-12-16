@@ -20,7 +20,7 @@ template; the sample's other apps have been removed.
 ```
  website          website backend         Microsoft Foundry                Azure Function App <function-app> (Flex, py3.13)
 ┌────────┐ HTTPS ┌──────────────┐ Entra  ┌───────────────────────┐ MCP+key ┌──────────────────────────────────────────────┐
-│ widget │──────►│ /api/chat    │───────►│ agent Plumbing-Service │────────►│ 8 MCP tools ─┐                               │
+│ widget │──────►│ /api/chat    │───────►│ agent Plumbing-Service │────────►│10 MCP tools ─┐                               │
 │(no login)◄─────│ (session,    │◄───────│ -Coordinator (gpt-5-   │◄────────│              ▼                               │
 └────────┘       │ rate limit)  │        │ mini) + MCP tool       │         │  receptionist.workflow ─ Table Storage (8 tables)│
                  └──────────────┘        └───────────────────────┘         │       │  ▲                                   │
@@ -41,7 +41,7 @@ template; the sample's other apps have been removed.
 | Storage | `<storage-account>`: blob `mcp-auth` (token cache), **Table Storage** (service-request database), **Storage Queues** `sms-outbound`, `sms-inbound` (+ `-poison`); managed identity only |
 | SMS | `SMS_PROVIDER=mock` today (fully tested); `twilio` / `acs` implementations ready, awaiting provider approval |
 | Entra app (Graph delegated) | `Nexroza Plumbing Calendar MCP`, client id `<graph-client-id>`, public client + PKCE, **no client secret**, permissions `User.Read`, `Calendars.ReadWrite` |
-| Foundry | account `<foundry-account>` (westus3), project `<foundry-project>`, agent `Plumbing-Service-Coordinator` (v4: 8 tools), connection `nexroza-calendar-mcp` |
+| Foundry | account `<foundry-account>` (westus3), project `<foundry-project>`, agent `Plumbing-Service-Coordinator` (v5: 10 tools), connection `nexroza-calendar-mcp` |
 | Monitoring | App Insights `appi-<token>`, action group `ag-nexroza-calendar`, 4 alert rules (`infra/monitoring.bicep`) |
 
 ## Calendar naming and technician status rules
@@ -76,12 +76,13 @@ emergency-only.
 2. **Collect** name, callback phone, address + postal code, service type, short issue, preferred date/time window, SMS consent. Nothing else.
 3. `create_service_request` → status `new`, returns the **tracking reference** `NX-…` (≈72-bit random, stored hashed).
 4. `find_matching_technicians` → skill ∧ active ∧ not opted-out ∧ service area (postal FSA prefix) ∧ weekly schedule overlap ∧ Outlook `WORKING` (`ON_CALL` only when `is_emergency`), never `OFF/SICK/VACATION`; ranked by primary skill, pending load, overlap.
-5. `send_technician_request` → queues an SMS and returns immediately (`awaiting_technician`, reply deadline = 30 min). The customer gets the reference and "confirmation follows".
+5. `send_technician_request` → re-checks the next candidate's calendar (skips anyone now OFF/SICK/VACATION or fully booked), queues an SMS and returns immediately (`awaiting_technician`, reply deadline 30 min). **Emergency** (`is_emergency`): two technicians are texted at once (`EMERGENCY_FANOUT`), the deadline is 5 min, the SMS starts with `URGENT`, and the owner gets an SMS alert when `OWNER_ALERT_PHONE` is set. The customer gets the reference and "confirmation follows".
 6. Queue `sms-outbound` → provider sends *"Nexroza job ABCD: Water heaters in M1B on Mon Sep 14 between 4:00 PM and 8:00 PM. Reply YES, a time (e.g. 5:30 PM), or NO. Reply STOP to opt out."* (no customer PII).
-7. Technician replies → provider webhook `POST /api/sms/inbound` (signature validated) → queue `sms-inbound` → interpreted (`yes` / `5:30 PM` / `after 6` / `no` / `STOP`), correlated by reply code or the technician's pending request, stored → `technician_proposed_time`.
-8. Customer returns: `get_service_request_status(reference, phone)` → `awaiting_customer_confirmation` with the proposed time.
-9. Customer accepts → `confirm_booking(customer_accepts=true)`: ETag lock → re-check Outlook (day status + slot conflict) → create Outlook event → store Graph event id → `confirmed`. Any Graph failure releases the lock and returns `booking_failed`; the agent never says "confirmed" unless the tool returns `confirmed: true`.
-10. Timer `expire_requests` (every 5 min): technician timeout → `expired` → next candidate; `MAX_TECHNICIAN_ATTEMPTS` exhausted → `failed` (office follows up). Customer hold expiry after `BOOKING_HOLD_HOURS`.
+7. Technician replies → provider webhook `POST /api/sms/inbound` (signature validated) → queue `sms-inbound` → interpreted deterministically (`yes` / `5:30 PM` / `after 6` / `no` / `STOP`; last time wins; times outside the window or on another day are not accepted), correlated by reply code or the technician's open offer. An unclear reply gets a clarification SMS (at most `MAX_CLARIFICATIONS`, 2). A usable reply puts a **tentative hold** (`[NX HOLD] …`, show as tentative) on the technician's calendar → `technician_proposed_time`; other technicians holding the same emergency offer are told it is taken; the customer gets an SMS with the time if they consented.
+8. Customer returns: `get_service_request_status(reference, phone)` → `awaiting_customer_confirmation` with the proposed time and `hold_expires`.
+9. Customer accepts → `confirm_booking(customer_accepts=true)`: lease (`confirming`, ETag write, `CONFIRM_LEASE_SECONDS`) → re-check Outlook (day status + slot conflict, ignoring our own hold) → PATCH the hold into the booking (or create it with a deterministic Graph `transactionId`) → look again for a conflict that appeared meanwhile (the older event keeps the slot) → `confirmed` → customer SMS. A Graph failure hands the request back (`booking_failed`, retry is safe); a taken slot asks the technician for another time (`slot_taken`). The agent never says "confirmed" unless the tool returns `confirmed: true`.
+10. `cancel_booking` / `reschedule_booking` (customer-verified): cancel removes the hold or booking through queue `calendar-ops` and texts the technician. Reschedule runs matching for the new window first and changes nothing if nobody can do it (`no_availability`); otherwise it releases the old time, issues a new reply code and offers the job again, the previous technician first.
+11. Timer `expire_requests` (every minute): technician timeout → `technician_timed_out` → next candidate; `MAX_TECHNICIAN_ATTEMPTS` exhausted → `failed` (customer texted, office follows up). Hold expiry after `BOOKING_HOLD_HOURS` (emergency `EMERGENCY_HOLD_MINUTES`) → `expired` (terminal; hold deleted; both sides texted). A `confirming` lease that ran out (crashed caller) goes back to `awaiting_customer_confirmation`.
 
 ### MCP tools
 
@@ -95,6 +96,8 @@ emergency-only.
 | `send_technician_request(tracking_reference, callback_phone, technician_name?)` | queues SMS, returns at once |
 | `get_service_request_status(tracking_reference, callback_phone)` | customer view incl. proposed time |
 | `confirm_booking(tracking_reference, callback_phone, customer_accepts)` | books in Outlook or asks the technician for another time |
+| `cancel_booking(tracking_reference, callback_phone)` | cancels at any open stage, including a confirmed booking |
+| `reschedule_booking(tracking_reference, callback_phone, preferred_date, preferred_time_from?, preferred_time_to?)` | moves the request or booking to a new window (availability checked first) |
 
 Every tool that touches a request requires the tracking reference **and** the
 callback phone (full or last 4 digits); internal ids are never returned.
@@ -107,11 +110,11 @@ Operators can inspect a request with `GET /api/ops/requests/{reference}`
 |-------|---------|----------|
 | `Technicians` | `technician` / `tech_*` | name, calendar_name, skills[], service_areas[] (FSA prefixes), phone, active, sms_opt_out, weekly_schedule{mon..sun: [[HH:MM,HH:MM]]} |
 | `Skills` | `skill` / code | name, keywords[] |
-| `ServiceRequests` | `request` / `req_*` | customer fields, service_date, window_start/end, status, tracking_hash, reply_code, candidates[], tried_technicians, assigned_technician_id, proposed_start/end, expires_at, confirm_lock, booking_id, graph_event_id, idempotency_key, created_at/updated_at (UTC) |
+| `ServiceRequests` | `request` / `req_*` | customer fields, service_date, window_start/end, status, tracking_hash, reply_code, candidates[], tried_technicians, skipped_technicians, offered_technicians (open SMS offers), assigned_technician_id, clarifications_sent, proposed_start/end, hold_event_id, expires_at, lease_id, lease_until, booking_id, graph_event_id, idempotency_key, created_at/updated_at (UTC) |
 | `RequestEvents` | request_id / ts-seq | kind, from_status, to_status, actor, detail (status history) |
-| `SmsMessages` | request_id / id | direction, technician_id, redacted number, provider, provider_message_id, status, error, body (inbound only), intent |
-| `Proposals` | request_id / id | technician_id, proposed_start/end, source_message_id |
-| `Bookings` | request_id / id | technician_id, calendar_id, graph_event_id, start/end |
+| `SmsMessages` | request_id / id | direction, kind (dispatch / notice), recipient (technician / customer / owner), technician_id, redacted number, provider, provider_message_id, status, error, body (inbound, and outbound notices), intent |
+| `Proposals` | request_id / id | technician_id, proposed_start/end, source_message_id, hold_event_id |
+| `Bookings` | request_id / id | technician_id, calendar_id, graph_event_id, start/end, cancelled_at, reason |
 | `Idempotency` | `idem` / sha256(scope:key) | create retries and inbound provider message ids |
 
 Seed data (`receptionist/seed.py`): John (general_plumbing, water_heaters), Sara
@@ -123,10 +126,15 @@ are fictional `+1555…` placeholders. Set real numbers with
 ### State machine (`receptionist/models.py`)
 
 ```
-new → matching → awaiting_technician → technician_proposed_time → awaiting_customer_confirmation → confirmed
-                       │  ├─ technician_declined ─┐                    │  (customer declines) ──► awaiting_technician
-                       │  └─ expired ─────────────┴─► matching / awaiting_technician (next technician) / failed
-                       └─ cancelled / failed at any non-terminal point;  awaiting_customer_confirmation ─(hold expiry)─► expired
+new → matching → awaiting_technician → technician_proposed_time → awaiting_customer_confirmation → confirming → confirmed
+                       │  ├─ technician_declined ──┐        (hold on calendar)        │ (declines) ─► awaiting_technician
+                       │  └─ technician_timed_out ─┴─► awaiting_technician (next technician) / failed
+                       │                              awaiting_customer_confirmation ─(hold expiry)─► expired
+                       │                              confirming ─(Graph error / lease ran out)─► awaiting_customer_confirmation
+                       │                              confirming ─(slot taken)─► awaiting_technician
+                       ├─ confirmed ─► cancelled (cancel_booking) / matching (reschedule_booking)
+                       └─ cancelled / failed at any open point
+terminal: cancelled, expired, failed
 ```
 Invalid transitions raise `invalid_transition` and are covered by tests.
 
@@ -165,11 +173,20 @@ SMS goes to the owner-controlled test number, then remove it.
   base64 queue message `{request_id, attempt_id}`; the trigger sends once per
   attempt (retries after success are skipped).
 * Storage-queue retries: 5 dequeues → `*-poison` queue → `poison_sms_*`
-  logs `POISON_MESSAGE` and marks the related request `failed` (tested live).
+  logs `POISON_MESSAGE` and marks the related request `failed` if it is still
+  open (never a confirmed booking). `calendar-ops-poison` logs
+  `CALENDAR_CLEANUP_FAILED`: delete the leftover event (`[NX]` / `[NX HOLD]`)
+  in Outlook by hand.
+* Inbound replies: the provider message id is checked first and claimed last,
+  so a handler that crashed half way is retried instead of dropped.
 * Timeouts: `TECHNICIAN_REPLY_TIMEOUT_MINUTES` (30), `MAX_TECHNICIAN_ATTEMPTS`
-  (3), `BOOKING_HOLD_HOURS` (12).
-* Confirmation race: ETag-guarded `confirm_lock`; only one caller can create
-  the Outlook event (tested with 4 concurrent threads).
+  (3), `BOOKING_HOLD_HOURS` (12), `EMERGENCY_REPLY_TIMEOUT_MINUTES` (5),
+  `EMERGENCY_FANOUT` (2), `EMERGENCY_HOLD_MINUTES` (60), `CONFIRM_LEASE_SECONDS`
+  (120), `MAX_CLARIFICATIONS` (2).
+* Confirmation race: the `confirming` state with a lease, a deterministic Graph
+  `transactionId`, and a post-write conflict check. See
+  [ADR 0009](adr/0009-confirm-bookings-with-a-lease-and-idempotent-calendar-writes.md)
+  and `backend/tests/test_booking_race.py`.
 
 ## Repository layout
 
@@ -330,7 +347,9 @@ Requirements for the site:
 | Function App setting | `SMS_TEST_RECIPIENT_OVERRIDE` | one-off live-test recipient; remove after the test | yes (phone) |
 | Function App setting | `TWILIO_TRIAL_TEMPLATE` | trial-account template mode for connectivity tests only; remove after the test | no |
 | Function App setting | `PUBLIC_BASE_URL` | public https base used to validate provider webhook signatures | no |
-| Function App settings | `TECHNICIAN_REPLY_TIMEOUT_MINUTES`, `MAX_TECHNICIAN_ATTEMPTS`, `BOOKING_HOLD_HOURS` | workflow tuning | no |
+| Function App settings | `TECHNICIAN_REPLY_TIMEOUT_MINUTES`, `MAX_TECHNICIAN_ATTEMPTS`, `BOOKING_HOLD_HOURS`, `EMERGENCY_REPLY_TIMEOUT_MINUTES`, `EMERGENCY_FANOUT`, `EMERGENCY_HOLD_MINUTES`, `CONFIRM_LEASE_SECONDS`, `MAX_CLARIFICATIONS` | workflow tuning | no |
+| Function App setting | `OWNER_ALERT_PHONE` | owner mobile for emergency SMS alerts (empty = off) | yes (phone) |
+| Function App setting | `BRAND_NAME` | business name in customer SMS | no |
 | Function App setting | `AzureWebJobsStorage__tableServiceUri` | table endpoint (managed identity) | no |
 | Function App settings | `AzureWebJobsStorage__*`, `APPLICATIONINSIGHTS_*`, `WEBSITE_AUTH_*`, `OVERRIDE_USE_MI_FIC_ASSERTION_CLIENTID` | platform / managed identity — do not edit | no |
 | Function App | `mcp_extension` system key | authenticates MCP callers | **yes** — lives in Function keys and the Foundry connection only |
@@ -376,7 +395,7 @@ read with `az functionapp keys list` into variables, never typed or printed;
 | Nexroza: Outlook authorization or Graph failure | `OUTLOOK_HEARTBEAT_FAILED`, silent refresh failures, Graph errors | 1 |
 | Nexroza: MCP server errors | tool exceptions, blob cache access failures, `OUTLOOK_HEARTBEAT_DEGRADED` (missing calendar), worker crashes | 2 |
 | Nexroza: Function App HTTP 5xx | `requests` with 5xx | 2 |
-| Nexroza: service-request workflow failures | `SERVICE_REQUEST_FAILED`, `SMS_SEND_FAILED` / `SMS_DELIVERY_FAILURE`, `SMS_WEBHOOK_SIGNATURE_INVALID`, `POISON_MESSAGE`, `REQUEST_EXPIRED`, `BOOKING_FAILED` | 2 |
+| Nexroza: service-request workflow failures | `SERVICE_REQUEST_FAILED`, `SMS_SEND_FAILED` / `SMS_DELIVERY_FAILURE`, `SMS_WEBHOOK_SIGNATURE_INVALID`, `POISON_MESSAGE`, `REQUEST_EXPIRED`, `TECHNICIAN_TIMED_OUT`, `BOOKING_FAILED`, `BOOKING_CONFLICT_AFTER_CREATE`, `CALENDAR_CLEANUP_FAILED` | 2 |
 
 The Function's `outlook_heartbeat` timer (every 30 min) checks Graph even with
 no traffic. Emails go to action group `ag-nexroza-calendar`; alerts carry markers and redacted ids only, never customer data. Cost ≈ US$2/month.
