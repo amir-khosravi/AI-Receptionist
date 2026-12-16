@@ -1,29 +1,41 @@
-// Monitoring for the Nexroza calendar MCP server.
-// Deploy at resource-group scope:
-//   az deployment group create -g rg-nexroza-calendar-mcp -f infra/monitoring.bicep \
-//     -p alertEmail=<owner email> -p appInsightsName=appi-<token>
+// Alerts for AI Receptionist. A module of main.bicep, so every environment azd provisions
+// gets the same alerts; it is skipped when no alertEmail is set.
 //
 // Cost (2026 list prices, approximate): 4 log-search alert rules at 30-min
 // frequency (~US$0.50/month each) + email action group (free). About
-// US$2/month.
+// US$2/month per environment.
 
 targetScope = 'resourceGroup'
 
 @description('Email address that receives alerts')
 param alertEmail string
 
-param appInsightsName string  // e.g. appi-<token> (azd output)
+@description('Application Insights component the alert queries run against')
+param appInsightsName string
+
+@description('azd environment name; prefixes rule names so dev and prod alerts are told apart')
+param environmentName string
+
+@description('prod alerts keep their severity; dev alerts are lowered two levels (Sev1 to Sev3, Sev2 to Sev4)')
+@allowed(['dev', 'prod'])
+param environmentType string
+
 param location string = resourceGroup().location
+param tags object = {}
+
+var label = 'AI Receptionist (${environmentName})'
+var severityOffset = environmentType == 'prod' ? 0 : 2
 
 resource appInsights 'Microsoft.Insights/components@2020-02-02' existing = {
   name: appInsightsName
 }
 
 resource actionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
-  name: 'ag-nexroza-calendar'
+  name: 'ag-${environmentName}'
   location: 'global'
+  tags: tags
   properties: {
-    groupShortName: 'nexrozacal'
+    groupShortName: take('airecep${environmentType}', 12)
     enabled: true
     emailReceivers: [
       {
@@ -38,12 +50,13 @@ resource actionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
 // 1) Outlook authorization / Graph failures: heartbeat failures, silent
 //    refresh failures, Graph errors. Sev1 because the chatbot is blind.
 resource outlookAuthAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = {
-  name: 'nexroza-outlook-authorization-failure'
+  name: '${environmentName}-outlook-authorization-failure'
   location: location
+  tags: tags
   properties: {
-    displayName: 'Nexroza: Outlook authorization or Graph failure'
+    displayName: '${label}: Outlook authorization or Graph failure'
     description: 'The MCP server could not use the stored Outlook authorization (re-run scripts/authorize_outlook.py) or Microsoft Graph returned errors.'
-    severity: 1
+    severity: 1 + severityOffset
     enabled: true
     evaluationFrequency: 'PT30M'
     windowSize: 'PT1H'
@@ -73,12 +86,13 @@ resource outlookAuthAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-pre
 // 2) MCP server errors: unexpected exceptions in tools, blob storage access
 //    failures, missing technician calendars, worker crashes.
 resource mcpErrorsAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = {
-  name: 'nexroza-mcp-server-errors'
+  name: '${environmentName}-mcp-server-errors'
   location: location
+  tags: tags
   properties: {
-    displayName: 'Nexroza: MCP server errors'
-    description: 'Unexpected errors in the calendar MCP tools, blob token-cache access, or degraded calendars.'
-    severity: 2
+    displayName: '${label}: MCP server errors'
+    description: 'Unexpected errors in the MCP tools, blob token-cache access, or degraded calendars.'
+    severity: 2 + severityOffset
     enabled: true
     evaluationFrequency: 'PT30M'
     windowSize: 'PT1H'
@@ -109,12 +123,13 @@ resource mcpErrorsAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-previ
 //    code never sees). Flex Consumption apps expose no Http5xx platform metric,
 //    so this reads Application Insights requests instead.
 resource http5xxAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = {
-  name: 'nexroza-function-http-5xx'
+  name: '${environmentName}-function-http-5xx'
   location: location
+  tags: tags
   properties: {
-    displayName: 'Nexroza: Function App HTTP 5xx'
-    description: 'The calendar MCP Function App returned HTTP 5xx responses.'
-    severity: 2
+    displayName: '${label}: Function App HTTP 5xx'
+    description: 'The MCP Function App returned HTTP 5xx responses.'
+    severity: 2 + severityOffset
     enabled: true
     evaluationFrequency: 'PT30M'
     windowSize: 'PT1H'
@@ -146,12 +161,13 @@ resource http5xxAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview
 //    technician/customer timeouts, booking failures. No customer data in the
 //    query output - only markers and redacted identifiers are logged.
 resource workflowAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = {
-  name: 'nexroza-workflow-failures'
+  name: '${environmentName}-workflow-failures'
   location: location
+  tags: tags
   properties: {
-    displayName: 'Nexroza: service-request workflow failures'
+    displayName: '${label}: service-request workflow failures'
     description: 'SERVICE_REQUEST_FAILED / SMS_SEND_FAILED / SMS_DELIVERY_FAILURE / SMS_WEBHOOK_SIGNATURE_INVALID / POISON_MESSAGE / REQUEST_EXPIRED / BOOKING_FAILED markers in the last hour.'
-    severity: 2
+    severity: 2 + severityOffset
     enabled: true
     evaluationFrequency: 'PT30M'
     windowSize: 'PT1H'
