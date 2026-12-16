@@ -1,38 +1,35 @@
-// For format details, see https://aka.ms/devcontainer.json. For config options, see the
-// README at: https://github.com/devcontainers/templates/tree/main/src/python
+// Development container for AI Receptionist. Versions match .python-version and uv.lock.
 {
-	"name": "Functions Quickstarts Codespace - Python, aarch64 ready",
-	"dockerFile": "Dockerfile",
-	"features": {
-		"azure-cli": "latest"
-	},
-	"forwardPorts": [7071],
-	"portsAttributes": {
-		"7071": {
-			"label": "Azure Functions",
-			"onAutoForward": "notify"
-		}
-	},
-	"postCreateCommand": "bash -c 'echo \"export PROMPT_DIRTRIM=1\" >> ~/.bashrc || true; mkdir -p ~/.azurite || true; echo \"Setup completed\"'; npx azurite --location ~/.azurite --silent || true",
-	"customizations": {
-		"vscode": {
-			"extensions": [
-				"ms-python.python",
-				"ms-python.debugpy",
-				"ms-python.vscode-python-envs",
-				"ms-azuretools.vscode-bicep",
-				"ms-azuretools.vscode-docker",
-				"ms-azuretools.vscode-azurefunctions",
-				"GitHub.copilot",
-				"humao.rest-client"
-			],
-			"settings": {
-				"dotnet.completion.showCompletionItemsFromUnimportedNamespaces": true,
-				"dotnet.symbolSearch.searchReferenceAssemblies": true,
-				"azureFunctions.showProjectWarning": false
-			}
-		}
-	},
-	"remoteUser": "vscode",
-	"shutdownAction": "stopContainer"
+  "name": "AI Receptionist",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.13-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/azure-cli:1": {},
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" },
+    "ghcr.io/azure/azure-dev/azd:0": {}
+  },
+  "forwardPorts": [7071, 8787],
+  "portsAttributes": {
+    "7071": { "label": "Azure Functions", "onAutoForward": "notify" },
+    "8787": { "label": "Chat test client", "onAutoForward": "notify" }
+  },
+  "postCreateCommand": "pip install --user uv==0.11.32 && npm install -g azure-functions-core-tools@4 azurite@3 && uv sync && uv run pre-commit install",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-python.debugpy",
+        "ms-python.mypy-type-checker",
+        "charliermarsh.ruff",
+        "ms-azuretools.vscode-bicep",
+        "ms-azuretools.vscode-azurefunctions",
+        "editorconfig.editorconfig"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "${containerWorkspaceFolder}/.venv/bin/python",
+        "[python]": { "editor.defaultFormatter": "charliermarsh.ruff", "editor.formatOnSave": true },
+        "azureFunctions.showProjectWarning": false
+      }
+    }
+  },
+  "remoteUser": "vscode"
 }
