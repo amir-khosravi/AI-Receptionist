@@ -4,10 +4,10 @@ Credentials are read from the Function App's app settings (TWILIO_ACCOUNT_SID,
 TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER) into memory with the Azure CLI; phone
 numbers are shown redacted (+1******7277).
 
-    python foundry/twilio_ops.py check                 # account type, sender number, verified caller ids
-    python foundry/twilio_ops.py configure-webhook     # point the sender number's inbound SMS + status callbacks at Azure
-    python foundry/twilio_ops.py message-status NX-…   # delivery state of the SMS sent for a request
-    python foundry/twilio_ops.py inbound NX-…          # inbound replies Twilio received from the test number (redacted)
+    uv run scripts/twilio_ops.py check                 # account type, sender number, verified caller ids
+    uv run scripts/twilio_ops.py configure-webhook     # point the sender number's inbound SMS + status callbacks at Azure
+    uv run scripts/twilio_ops.py message-status NX-…   # delivery state of the SMS sent for a request
+    uv run scripts/twilio_ops.py inbound NX-…          # inbound replies Twilio received from the test number (redacted)
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ import sys
 
 import requests
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "FunctionsMcpTool"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nexroza.util import redact_phone  # noqa: E402
 

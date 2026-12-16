@@ -8,8 +8,8 @@ Requires: az login (Foundry User role on the project) and
     pip install "azure-ai-projects>=2.0.0" openai
 
 Usage:
-    python foundry/test_agent.py                # run the built-in scenarios
-    python foundry/test_agent.py "free text"    # ask one question
+    uv run scripts/e2e/agent_smoke.py                # run the built-in scenarios
+    uv run scripts/e2e/agent_smoke.py "free text"    # ask one question
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from azure.identity import AzureCliCredential
 
 import os
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import deployconf as cfg  # noqa: E402
 
 cfg.require("FOUNDRY_ACCOUNT", "FOUNDRY_PROJECT")

@@ -17,13 +17,13 @@ account that owns the deployment). It:
    exactly what the Function App does at runtime.
 
 Nothing secret is printed. Requires the packages in
-``src/FunctionsMcpTool/requirements.txt`` (msal, requests, azure-identity,
+the project's dependencies (``uv sync``) (msal, requests, azure-identity,
 azure-storage-blob).
 
 Usage (defaults match the deployed environment):
 
-    python tools/authorize_outlook.py
-    python tools/authorize_outlook.py --verify-only   # check the stored cache
+    uv run scripts/authorize_outlook.py
+    uv run scripts/authorize_outlook.py --verify-only   # check the stored cache
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ from azure.core.exceptions import ResourceNotFoundError
 from azure.identity import AzureCliCredential, AzureDeveloperCliCredential, ChainedTokenCredential
 from azure.storage.blob import BlobServiceClient
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "foundry"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deployconf as _cfg  # noqa: E402  (reads deploy.env / environment)
 
 DEFAULT_CLIENT_ID = _cfg.GRAPH_CLIENT_ID

@@ -1,7 +1,7 @@
 """Render docs/hero.svg to MP4 (LinkedIn) and GIF by freezing the animation at
 successive timestamps in headless Chrome and encoding the frames.
 
-    python docs/render_hero.py            # -> docs/out/hero.mp4, docs/out/hero.gif
+    uv run scripts/render_hero.py            # -> docs/out/hero.mp4, docs/out/hero.gif
 
 Requires Google Chrome/Edge, pillow, imageio, imageio-ffmpeg.
 """
@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent.parent / "docs"
 OUT = HERE / "out"
 FRAMES = OUT / "frames"
 DURATION, FPS, SCALE = 12.0, 10, 2

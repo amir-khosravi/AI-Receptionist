@@ -1,7 +1,7 @@
 """Microsoft Graph access with the owner's delegated token (silent refresh only).
 
 The MSAL token cache lives in blob ``mcp-auth/msal-token-cache.json`` and is
-written once by ``tools/authorize_outlook.py``; this module only refreshes it.
+written once by ``scripts/authorize_outlook.py``; this module only refreshes it.
 """
 
 from __future__ import annotations
@@ -116,7 +116,7 @@ class GraphClient:
         if not accounts:
             raise OutlookAuthorizationError(
                 "not_authorized",
-                "Outlook is not connected. The business owner must run tools/authorize_outlook.py once.",
+                "Outlook is not connected. The business owner must run scripts/authorize_outlook.py once.",
             )
         result = client.acquire_token_silent(SCOPES, account=accounts[0])
         if cache.has_state_changed:
