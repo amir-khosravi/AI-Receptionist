@@ -1,10 +1,5 @@
 FROM mcr.microsoft.com/vscode/devcontainers/python:dev-3.12-bookworm
 
-# Copy custom first notice message.
-COPY first-run-notice.txt /tmp/staging/
-RUN sudo mv -f /tmp/staging/first-run-notice.txt /usr/local/etc/vscode-dev-containers/ \
-    && sudo rm -rf /tmp/staging
-
 # Install Node.js and npm
 RUN curl -fsSL https://deb.nodesource.com/setup_lts.x | sudo -E bash - \
     && sudo apt-get install -y nodejs
