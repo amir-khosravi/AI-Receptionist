@@ -9,15 +9,14 @@ import pytest
 
 os.environ.setdefault("GRAPH_CLIENT_ID", "00000000-0000-0000-0000-000000000000")
 os.environ["SMS_WEBHOOK_SECRET"] = "test-secret"
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from nexroza import models as m  # noqa: E402
-from nexroza.graph import GraphError  # noqa: E402
-from nexroza.replies import interpret_reply  # noqa: E402
-from nexroza.sms import InboundSms, MockSmsProvider, WebhookSignatureError  # noqa: E402
-from nexroza.store import MemoryStore  # noqa: E402
-from nexroza.util import TORONTO_TZ, normalize_phone, redact_phone  # noqa: E402
-from nexroza.workflow import OUTBOUND_QUEUE, Queue, Workflow  # noqa: E402
+from nexroza import models as m
+from nexroza.graph import GraphError
+from nexroza.replies import interpret_reply
+from nexroza.sms import InboundSms, MockSmsProvider, WebhookSignatureError
+from nexroza.store import MemoryStore
+from nexroza.util import TORONTO_TZ, normalize_phone, redact_phone
+from nexroza.workflow import OUTBOUND_QUEUE, Queue, Workflow
 
 # Wednesday 2026-09-16 (a normal weekday for every seeded schedule)
 DAY = "2026-09-16"

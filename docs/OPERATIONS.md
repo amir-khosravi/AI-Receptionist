@@ -280,14 +280,18 @@ with the agent reference. Minimal Python (`pip install "azure-ai-projects>=2.0.0
 
 ```python
 from azure.ai.projects import AIProjectClient
-from azure.identity import DefaultAzureCredential   # managed identity / service principal with "Azure AI User" on the project
+from azure.identity import (
+    DefaultAzureCredential,
+)  # managed identity / service principal with "Azure AI User" on the project
 
-project = AIProjectClient(endpoint="https://<foundry-account>.services.ai.azure.com/api/projects/<foundry-project>",
-                          credential=DefaultAzureCredential())
+project = AIProjectClient(
+    endpoint="https://<foundry-account>.services.ai.azure.com/api/projects/<foundry-project>",
+    credential=DefaultAzureCredential(),
+)
 client = project.get_openai_client()
 resp = client.responses.create(
     input=[{"role": "user", "content": f"Current Toronto date: {today_yyyy_mm_dd}\n\n{customer_message}"}],
-    previous_response_id=previous_id_or_None,          # keep the conversation
+    previous_response_id=previous_id_or_None,  # keep the conversation
     extra_body={"agent_reference": {"name": "Plumbing-Service-Coordinator", "type": "agent_reference"}},
 )
 answer = resp.output_text
