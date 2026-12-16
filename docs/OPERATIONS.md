@@ -176,10 +176,11 @@ SMS goes to the owner-controlled test number, then remove it.
 ```
 backend/                     Function App: function_app.py (triggers), receptionist/ (workflow, store, graph, sms, matching, replies, seed), tests/
 agent/                       agent instructions (instructions.md) and the published version (agent-version.json)
-scripts/                     authorize_outlook.py (one-time owner authorization), create_connection.py, twilio_ops.py, deployconf.py
+scripts/                     authorize_outlook.py (one-time owner authorization), create_connection.py, foundry_ops.py, twilio_ops.py, deployconf.py; hooks/ (azd postprovision, postdeploy)
 scripts/e2e/                 live checks against Azure: agent_smoke.py, mcp_workflow.py, conversation.py, twilio_hybrid.py
 web/INTEGRATION.md           website integration contract; web/test_client/ minimal backend route + mobile widget
-infra/                       azd Bicep (main.bicep, app/*.bicep) + monitoring.bicep
+infra/                       azd Bicep: main.bicep, app/*.bicep (Function App, Key Vault, Foundry, RBAC, network), monitoring.bicep (alerts), env/*.env (dev/prod settings)
+.github/workflows/           ci.yml, security.yml, deploy.yml (+ azd-environment.yml, called per environment)
 ```
 
 ## Local development
@@ -210,20 +211,78 @@ uv run --directory backend python -c "import function_app as f; print(f.status._
 
 ## Azure deployment
 
+`azd up` builds a whole environment from the repository: Bicep (Function App, storage,
+Key Vault, monitoring and alerts, Foundry account, project and model), the code, and two
+hooks in `azure.yaml`:
+
+| Hook | Script | Does |
+|------|--------|------|
+| postprovision | `scripts/hooks/postprovision.py` | creates a random `sms-webhook-secret` in Key Vault if none exists (never overwrites, never prints) |
+| postdeploy | `scripts/hooks/postdeploy.py` | reads the `mcp_extension` key from ARM, writes the Foundry connection `receptionist-mcp`, publishes a new agent version from `agent/instructions.md` |
+
 ```bash
 # from the repository root (azure.yaml is there)
-azd deploy            # code only — the normal path
-azd provision --preview   # what-if; run `azd provision` only when infra/*.bicep changed
+azd env new ai-receptionist-dev            # once per environment
+azd env set AZURE_ENV_TYPE dev             # or copy the values from infra/env/dev.env
+azd env set ALERT_EMAIL <owner email>      # optional; no alerts without it
+azd up                                     # provision + deploy + hooks
+azd deploy                                 # later: code only (also republishes the agent)
+azd provision --preview                    # what-if before applying infra changes
 ```
+
+`infra/env/dev.env` and `infra/env/prod.env` are the reviewed, non-secret settings for
+each environment; the deploy workflow loads them, and you can `azd env set` the same
+values locally. `AZURE_ENV_TYPE` (dev or prod) drives log retention, Key Vault purge
+protection, maximum instances, alert severity, and whether the deployer gets direct
+data access (dev only).
+
+### Existing environment `nexroza-calendar-mcp`
+
+That environment's Foundry project lives in another resource group and region. Before
+the next `azd provision` there:
+
+```bash
+azd env set FOUNDRY_ENABLED false     # keep the existing Foundry project; the hook skips
+azd env set AZURE_ENV_TYPE prod       # it serves the live demo
+azd env set ALERT_EMAIL <owner email> # alerts now deploy with the app
+```
+
+`SMS_WEBHOOK_SECRET` is already in that azd environment; provisioning writes it to Key
+Vault once and the app setting becomes a Key Vault reference. Afterwards delete the four
+alert rules and the action group `ag-nexroza-calendar` that the old manual monitoring
+command created, because the module now creates its own, named after the environment.
 
 If you deployed before the repository moved `azure.yaml` to the root, move
 your local `src/FunctionsMcpTool/.azure/` folder to `.azure/` at the root so
 azd finds the existing environment.
 
-azd environment `nexroza-calendar-mcp` holds `GRAPH_CLIENT_ID` and
-`UNAUTHENTICATED_CLIENT_ACTION=AllowAnonymous`, which `infra/main.parameters.json`
-feeds into Bicep so provisioning keeps the working configuration.
-Monitoring is a separate resource-group deployment (see [Monitoring](#monitoring)).
+## Continuous deployment (GitHub Actions)
+
+`.github/workflows/deploy.yml`: push to `main` → CI → **dev** → approval → **prod**,
+with OIDC (no Azure secret in GitHub). It does nothing until the one-time setup below is
+done and the repository variable `AZURE_DEPLOY_ENABLED` is `true`. See ADR 0006.
+
+One-time setup, per environment (`dev`, then `prod`):
+
+1. **Identity.** Create an Entra app registration (for example `gh-ai-receptionist-dev`)
+   and add a federated credential: issuer `https://token.actions.githubusercontent.com`,
+   subject `repo:amir-khosravi/AI-Receptionist:environment:dev`, audience
+   `api://AzureADTokenExchange`.
+2. **Azure roles.** Give its service principal *Owner* on the target subscription (or
+   *Contributor* plus *Role Based Access Control Administrator*): the templates create the
+   resource group and role assignments.
+3. **Graph permission.** `infra/app/entra.bicep` creates an app registration, so grant the
+   application permission `Application.ReadWrite.OwnedBy` on Microsoft Graph, with admin
+   consent.
+4. **GitHub environment.** Settings → Environments → `dev` / `prod`. Variables
+   `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, optionally
+   `GRAPH_CLIENT_ID`; secret `ALERT_EMAIL` (optional). On **prod**, add yourself under
+   *Required reviewers* and limit deployment branches to `main`.
+5. Set the repository variable `AZURE_DEPLOY_ENABLED=true`.
+
+Provider secrets never go into GitHub. After the first prod deployment, set them in Key
+Vault (`az keyvault secret set --vault-name <vault> --name twilio-auth-token --value ...`);
+the Function App picks them up through Key Vault references.
 
 ## One-time Outlook owner authorization
 
@@ -268,7 +327,8 @@ Everything is in the existing project — no duplicate resources.
 | Project connection | `nexroza-calendar-mcp` — category `RemoteTool`, auth `CustomKeys`, stores the header `x-functions-key` = Function `mcp_extension` system key |
 | MCP tool | `server_label: nexroza_calendar`, `project_connection_id: nexroza-calendar-mcp`, `require_approval: never`, `allowed_tools: [list_technician_calendars, get_technician_work_status]` |
 
-Re-create / update without the portal:
+Environments built by azd do both steps below in the postdeploy hook. For a Foundry
+project managed outside azd (`FOUNDRY_ENABLED=false`), re-create / update by hand:
 
 ```powershell
 # (re)create the connection / rotate the key — reads the key from Azure, never prints it:
@@ -325,8 +385,8 @@ Requirements for the site:
 | Function App setting | `GRAPH_CLIENT_ID` | Entra client id | no |
 | Function App setting | `GRAPH_AUTHORITY` (optional) | default `https://login.microsoftonline.com/common` | no |
 | Function App setting | `SMS_PROVIDER` | `mock` / `twilio` / `acs` | no |
-| Function App setting | `SMS_WEBHOOK_SECRET` | HMAC / Event Grid key for `/api/sms/inbound` | **yes** (generated; app settings + git-ignored azd env only) |
-| Function App settings | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` or `ACS_ENDPOINT`, `ACS_FROM_NUMBER` | real provider (when approved) | **yes** |
+| Key Vault secret `sms-webhook-secret` → app setting `SMS_WEBHOOK_SECRET` (Key Vault reference) | HMAC / Event Grid key for `/api/sms/inbound` | **yes** (random, created by the postprovision hook; rotate with `az keyvault secret set`) |
+| Key Vault secret `twilio-auth-token` → `TWILIO_AUTH_TOKEN` (Key Vault reference); app settings `TWILIO_ACCOUNT_SID`, `TWILIO_FROM_NUMBER` (azd: `TWILIO_*`) or `ACS_ENDPOINT`, `ACS_FROM_NUMBER` | real provider (when approved) | token **yes**; SID and number no |
 | Function App setting | `SMS_TEST_RECIPIENT_OVERRIDE` | one-off live-test recipient; remove after the test | yes (phone) |
 | Function App setting | `TWILIO_TRIAL_TEMPLATE` | trial-account template mode for connectivity tests only; remove after the test | no |
 | Function App setting | `PUBLIC_BASE_URL` | public https base used to validate provider webhook signatures | no |
@@ -337,7 +397,9 @@ Requirements for the site:
 | Function App | `default` function key | `/api/status` health endpoint | yes |
 | Blob `mcp-auth/msal-token-cache.json` | Outlook refresh token | delegated Graph access | **yes** — private container, managed identity, never downloaded into the repo |
 
-Rules: no client secret exists or is needed (public client + PKCE); keys are
+Rules: provider secrets live only in Key Vault and reach the app through Key Vault
+references resolved with its managed identity (ADR 0007); an unresolved reference is
+treated as a missing secret, never used as a value. No client secret exists or is needed (public client + PKCE); keys are
 read with `az functionapp keys list` into variables, never typed or printed;
 `.gitignore` blocks `local.settings.json`, `msal-token-cache*.json`, `.env*`;
 `detect-secrets`/pattern scans run before commits.
@@ -355,7 +417,8 @@ read with `az functionapp keys list` into variables, never typed or printed;
 
 | Layer | Command | Expect |
 |-------|---------|--------|
-| Unit | `uv run pytest` (repository root) | 38 passed: validation, transitions, matching/area/schedule, OFF/SICK/VACATION exclusion, ON_CALL fallback, DST, duplicate webhooks, decline, timeout, fallback, confirmation, Graph failure, concurrency, secure lookup, injection, SMS failure, provider signatures |
+| Unit | `uv run pytest` (repository root) | all pass, no Azure access: validation, transitions, matching/area/schedule, OFF/SICK/VACATION exclusion, ON_CALL fallback, DST, duplicate webhooks, decline, timeout, fallback, confirmation, Graph failure, concurrency, secure lookup, injection, SMS failure, provider signatures |
+| Storage contract | start Azurite, then `AZURITE_CONNECTION_STRING=UseDevelopmentStorage=true uv run pytest -m integration` | `MemoryStore` and `TableStore` pass the same assertions (CI runs this with an Azurite service container) |
 | Twilio hybrid live test | `uv run scripts/e2e/twilio_hybrid.py [--resume]` | one real outbound SMS + Twilio-signed delivery callback; simulated carrier step with a correctly signed inbound webhook; 403 on missing/invalid signature; duplicate ignored; MCP + agent read the proposal |
 | Deployed workflow | `uv run scripts/e2e/mcp_workflow.py` | create → match → send → queue → signed webhook (403 on bad signature, duplicate ignored) → status → confirm → Outlook event → cleanup |
 | Poison queue | enqueue a malformed message on `sms-outbound` | `POISON_MESSAGE` trace and `poison_sms_outbound` invocation |
@@ -369,17 +432,19 @@ read with `az functionapp keys list` into variables, never typed or printed;
 
 ## Monitoring
 
-`infra/monitoring.bicep` (deploy: `az deployment group create -g rg-nexroza-calendar-mcp -f infra/monitoring.bicep -p alertEmail=<owner>`):
+`infra/monitoring.bicep` is a module of `main.bicep`, so every environment gets the same
+alerts. It deploys when `ALERT_EMAIL` is set. Rule names start with the environment name;
+in dev every severity is lowered by two so test noise does not page anyone.
 
-| Alert | Signal | Severity |
-|-------|--------|----------|
-| Nexroza: Outlook authorization or Graph failure | `OUTLOOK_HEARTBEAT_FAILED`, silent refresh failures, Graph errors | 1 |
-| Nexroza: MCP server errors | tool exceptions, blob cache access failures, `OUTLOOK_HEARTBEAT_DEGRADED` (missing calendar), worker crashes | 2 |
-| Nexroza: Function App HTTP 5xx | `requests` with 5xx | 2 |
-| Nexroza: service-request workflow failures | `SERVICE_REQUEST_FAILED`, `SMS_SEND_FAILED` / `SMS_DELIVERY_FAILURE`, `SMS_WEBHOOK_SIGNATURE_INVALID`, `POISON_MESSAGE`, `REQUEST_EXPIRED`, `BOOKING_FAILED` | 2 |
+| Alert | Signal | Severity (prod) |
+|-------|--------|-----------------|
+| Outlook authorization or Graph failure | `OUTLOOK_HEARTBEAT_FAILED`, silent refresh failures, Graph errors | 1 |
+| MCP server errors | tool exceptions, blob cache access failures, `OUTLOOK_HEARTBEAT_DEGRADED` (missing calendar), worker crashes | 2 |
+| Function App HTTP 5xx | `requests` with 5xx | 2 |
+| Service-request workflow failures | `SERVICE_REQUEST_FAILED`, `SMS_SEND_FAILED` / `SMS_DELIVERY_FAILURE`, `SMS_WEBHOOK_SIGNATURE_INVALID`, `POISON_MESSAGE`, `REQUEST_EXPIRED`, `BOOKING_FAILED` | 2 |
 
 The Function's `outlook_heartbeat` timer (every 30 min) checks Graph even with
-no traffic. Emails go to action group `ag-nexroza-calendar`; alerts carry markers and redacted ids only, never customer data. Cost ≈ US$2/month.
+no traffic. Emails go to the action group `ag-<environment>`; alerts carry markers and redacted ids only, never customer data. Cost ≈ US$2/month per environment.
 
 ## Troubleshooting
 
@@ -401,5 +466,6 @@ storage (blob + tables + queues, tiny volume) < US$1; Log Analytics (30-day
 retention) ≈ US$1–3; alert rules ≈ US$2; Foundry `gpt-5-mini` pay-per-token
 (a few cents per hundred conversations). Real SMS (not yet enabled): Twilio
 Canadian local number ≈ US$1.15/month + ≈ US$0.0083/segment; ACS toll-free
-≈ US$2/month + ≈ US$0.0075/message. No new Azure resources were created for
-the MVP beyond the alert rules.
+≈ US$2/month + ≈ US$0.0075/message. Key Vault (standard, a few thousand
+operations) < US$0.10. Each azd environment (dev, prod) costs the above separately;
+a quiet dev environment is well under US$5/month.
