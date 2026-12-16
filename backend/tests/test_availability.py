@@ -5,10 +5,9 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 os.environ.setdefault("GRAPH_CLIENT_ID", "00000000-0000-0000-0000-000000000000")
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from nexroza import graph as fa  # noqa: E402
-from nexroza import util  # noqa: E402
+from nexroza import graph as fa
+from nexroza import util
 
 TZ = ZoneInfo("America/Toronto")
 

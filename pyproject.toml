@@ -1,5 +1,100 @@
+[project]
+name = "ai-receptionist"
+version = "0.1.0"
+description = "AI receptionist for field-service businesses: a Foundry agent that books technicians through MCP tools on Azure Functions."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.13,<3.14"
+# Runtime dependencies of the Azure Functions app (backend/).
+# backend/requirements.txt is exported from uv.lock by a pre-commit hook; never edit it by hand.
+dependencies = [
+    "azure-functions>=2.2.0,<3",
+    "azure-identity>=1.19",
+    "azure-storage-blob>=12.24",
+    "azure-storage-queue>=12.12",
+    "azure-data-tables>=12.6",
+    "msal>=1.31",
+    "requests>=2.32",
+    "tzdata>=2024.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "pre-commit>=4.0",
+    "types-requests>=2.32",
+]
+# Operator scripts, live end-to-end checks and the local chat test client.
+ops = [
+    "azure-ai-projects>=2.0.0",
+    "openai>=1.60",
+]
+# scripts/render_hero.py
+docs = [
+    "pillow>=11.0",
+    "imageio>=2.36",
+    "imageio-ffmpeg>=0.5",
+]
+
+[tool.uv]
+default-groups = ["dev", "ops"]
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["backend/nexroza"]
+
+[tool.pytest.ini_options]
+# Unit tests only. Live Azure checks live in scripts/e2e/ and are never collected.
+testpaths = ["backend/tests"]
+addopts = "-q --strict-markers"
+
 [tool.ruff]
 line-length = 120
-target-version = "py311"
-lint.select = ["E", "F", "I", "UP", "A"]
-lint.ignore = ["D203"]
+target-version = "py313"
+extend-exclude = ["infra"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "A", "SIM", "RUF"]
+ignore = [
+    "E501",   # ruff format owns line length; what is left is long strings (tool descriptions, messages)
+    "SIM112", # Azure Functions settings are mixed-case by convention (AzureWebJobsStorage__...)
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["nexroza"]
+
+[tool.mypy]
+python_version = "3.13"
+files = ["backend"]
+mypy_path = "backend"
+explicit_package_bases = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unused_configs = true
+check_untyped_defs = true
+ignore_missing_imports = false
+
+[[tool.mypy.overrides]]
+module = ["azure.communication.*"] # optional ACS provider, imported lazily
+ignore_missing_imports = true
+
+# Type-checking ratchet. These modules had errors when mypy was introduced; they are
+# mostly Optional values used without a None check and the dict-based workflow state.
+# Fixing them changes behaviour, so it happens in the backend refactor (typed models).
+# Remove a module from this list once it passes; never add a new one.
+[[tool.mypy.overrides]]
+module = [
+    "function_app",
+    "nexroza.graph",
+    "nexroza.matching",
+    "nexroza.seed",
+    "nexroza.store",
+    "nexroza.workflow",
+    "tests.*",
+]
+ignore_errors = true
