@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/hero.svg" alt="Full AI Customer Service Handling — animated overview" width="100%">
+<img src="docs/hero.svg" alt="AI Receptionist — animated overview" width="100%">
 
-# Full AI Customer Service Handling
+# AI Receptionist
 
 **An AI receptionist for service businesses that actually books the job.**
 Website chat → safety check → live technician calendars → SMS to the technician → customer confirms → appointment lands in Outlook. Fully asynchronous, fully audited, zero customer sign-in.
@@ -11,7 +11,9 @@ Website chat → safety check → live technician calendars → SMS to the techn
 [![Microsoft Foundry](https://img.shields.io/badge/Microsoft%20Foundry-Agent%20Service-5E5CE6?logo=microsoft&logoColor=white)](https://learn.microsoft.com/azure/ai-foundry/)
 [![MCP](https://img.shields.io/badge/MCP-8%20tools-111)](#the-mcp-tools)
 [![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](#quick-start)
-[![Tests](https://img.shields.io/badge/tests-43%20passing-22c55e)](#testing)
+[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![Checked with mypy](https://img.shields.io/badge/types-mypy-2a6db2)](https://mypy-lang.org/)
 [![Last commit](https://img.shields.io/github/last-commit/amir-khosravi/AI-Receptionist?color=4f8cff)](https://github.com/amir-khosravi/AI-Receptionist/commits/main)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE.md)
 
@@ -25,7 +27,7 @@ Website chat → safety check → live technician calendars → SMS to the techn
 
 Every plumber, electrician and HVAC company loses jobs the same way: the phone rings while the technician is under a sink, the website form goes to an inbox nobody checks, and the customer books the next company that answers. This project turns a website chat widget into a **24/7 receptionist that dispatches real technicians** — reading their real calendars, texting them, and confirming with the customer — while the business owner does nothing but keep their Outlook calendar up to date.
 
-This is a reference implementation for field-service businesses such as plumbing, electrical, HVAC and appliance repair. It is currently set up for Eastern Time and Canadian postal codes; adapting it to another region means changing the timezone and the service-area matching (`nexroza/util.py`, `nexroza/matching.py`).
+This is a reference implementation for field-service businesses such as plumbing, electrical, HVAC and appliance repair. It is currently set up for Eastern Time and Canadian postal codes; adapting it to another region means changing the timezone and the service-area matching (`backend/receptionist/util.py`, `backend/receptionist/matching.py`).
 
 ## What a customer sees (real transcript from the end-to-end test)
 
@@ -129,47 +131,64 @@ stateDiagram-v2
 
 ## Quick start
 
+Prerequisites: [uv](https://docs.astral.sh/uv/) (it installs Python 3.13 for you), the Azure CLI and the Azure Developer CLI.
+
 ```bash
 git clone https://github.com/amir-khosravi/AI-Receptionist
 cd AI-Receptionist
-cp deploy.env.example deploy.env        # your resource names (git-ignored)
+uv sync                                   # locked dependencies into .venv
+cp deploy.env.example deploy.env          # your resource names (git-ignored)
 
-# 1) infrastructure + function app (Azure Developer CLI)
-cd src/FunctionsMcpTool && azd up
+# 1) infrastructure + function app (azure.yaml is at the repository root)
+azd up
 
 # 2) one-time Outlook authorization by the business owner (opens a private browser window)
-python ../../tools/authorize_outlook.py
+uv run scripts/authorize_outlook.py
 
 # 3) Foundry: store the MCP key in a project connection and publish the agent
-python ../../foundry/create_connection.py
+uv run scripts/create_connection.py
 az rest --method post --resource https://ai.azure.com \
   --url "https://<foundry-account>.services.ai.azure.com/api/projects/<project>/agents/Plumbing-Service-Coordinator/versions?api-version=2025-11-15-preview" \
-  --headers Content-Type=application/json --body @../../foundry/agent-version.json
+  --headers Content-Type=application/json --body @agent/agent-version.json
 
 # 4) talk to it
-python ../../web/test_client/server.py     # http://localhost:8787
+uv run web/test_client/server.py          # http://localhost:8787
 ```
 
 Full runbook — calendar naming rules, database schema, SMS providers (Twilio / Azure Communication Services / mock), monitoring, troubleshooting, costs: **[docs/OPERATIONS.md](docs/OPERATIONS.md)**. Website integration contract: **[web/INTEGRATION.md](web/INTEGRATION.md)**.
+
+## Development
+
+```bash
+uv sync                      # runtime + dev + ops dependency groups
+uv run pre-commit install    # ruff, mypy, lock/export checks on every commit
+uv run pytest                # unit tests, no Azure access
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
+```
+
+Dependencies live in `pyproject.toml` and are pinned in `uv.lock`; `backend/requirements.txt` is generated from the lock for the Azure Functions build. Why each tooling and design choice was made is recorded in [docs/adr/](docs/adr/).
 
 ## Testing
 
 | Layer | Command | Covers |
 |---|---|---|
-| Unit (43) | `pytest src/FunctionsMcpTool/tests -q` | validation, state machine, matching, OFF/SICK/VACATION exclusion, ON_CALL fallback, Toronto DST, duplicate webhooks, decline / timeout / fallback, confirmation, Graph failure, concurrency, secure lookup, injection, provider signatures |
-| Deployed workflow | `python foundry/test_mcp_workflow.py` | MCP → queues → signed webhook → status → Outlook event |
-| Full conversation | `python foundry/test_e2e_conversation.py` | the transcript above, through the real agent |
-| Live SMS (hybrid) | `python foundry/test_twilio_hybrid.py` | one real Twilio SMS + real delivery callback; simulated carrier step; 403 on bad signature; idempotent duplicates |
+| Unit (38) | `uv run pytest` | validation, state machine, matching, OFF/SICK/VACATION exclusion, ON_CALL fallback, Toronto DST, duplicate webhooks, decline / timeout / fallback, confirmation, Graph failure, concurrency, secure lookup, injection, provider signatures |
+| Deployed workflow | `uv run scripts/e2e/mcp_workflow.py` | MCP → queues → signed webhook → status → Outlook event |
+| Full conversation | `uv run scripts/e2e/conversation.py` | the transcript above, through the real agent |
+| Live SMS (hybrid) | `uv run scripts/e2e/twilio_hybrid.py` | one real Twilio SMS + real delivery callback; simulated carrier step; 403 on bad signature; idempotent duplicates |
+
+The `scripts/e2e/` checks call live Azure (and the hybrid one sends a real SMS), so they are scripts you run on purpose, never collected by `pytest`.
 
 ## Repository layout
 
 ```
-src/FunctionsMcpTool/   Azure Functions app — function_app.py (triggers) + nexroza/ (workflow, store, graph, sms, matching, replies)
-foundry/                agent instructions & version, connection script, operator scripts, end-to-end tests
-tools/                  one-time Outlook owner authorization
-web/                    website integration contract + standalone chat widget/test backend
-infra/                  Bicep for azd (Function App, storage, identity, monitoring & alerts)
-docs/                   operations runbook, hero animation
+backend/     Azure Functions app: function_app.py (triggers) + receptionist/ (workflow, store, graph, sms, matching, replies) + tests/
+agent/       Foundry agent definition: instructions.md (the prompt) and agent-version.json (published version)
+web/         website integration contract + standalone chat widget / test backend
+infra/       Bicep for azd (Function App, storage, identity, monitoring & alerts)
+scripts/     operator tooling (Outlook authorization, Foundry connection, Twilio) and e2e/ live checks
+docs/        operations runbook, architecture decision records (adr/), hero animation
 ```
 
 ## Roadmap
@@ -179,11 +198,3 @@ docs/                   operations runbook, hero animation
 - [ ] Key Vault references for provider secrets
 - [ ] RAG over pricing, warranty and FAQ policies
 - [ ] Multi‑tenant onboarding (one deployment, many businesses)
-
----
-
-<div dir="rtl" align="right">
-
-
-
-</div>

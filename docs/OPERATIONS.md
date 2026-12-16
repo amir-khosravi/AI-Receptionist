@@ -1,6 +1,6 @@
 # Operations guide
 
-Detailed runbook for the Nexroza AI dispatch platform. Placeholders like `<function-app>` are your own resource names; put them in `deploy.env` (git-ignored) so the scripts in `foundry/` and `tools/` pick them up.
+Detailed runbook for AI Receptionist, deployed here for the demo client Nexroza Plumbing. Placeholders like `<function-app>` are your own resource names; put them in `deploy.env` (git-ignored) so the scripts in `scripts/` pick them up. Run every script with `uv run` from the repository root.
 
 
 A public website chatbot (Microsoft Foundry agent) runs a safety check,
@@ -13,7 +13,7 @@ conversation or HTTP request ever waits for a reply. The owner authorizes
 Outlook once; customers never sign in to Microsoft.
 
 Built on the [Azure-Samples remote-mcp-functions-python](https://github.com/Azure-Samples/remote-mcp-functions-python)
-template (its other sample projects remain under `src/` untouched).
+template; the sample's other apps have been removed.
 
 ## Architecture
 
@@ -22,7 +22,7 @@ template (its other sample projects remain under `src/` untouched).
 ┌────────┐ HTTPS ┌──────────────┐ Entra  ┌───────────────────────┐ MCP+key ┌──────────────────────────────────────────────┐
 │ widget │──────►│ /api/chat    │───────►│ agent Plumbing-Service │────────►│ 8 MCP tools ─┐                               │
 │(no login)◄─────│ (session,    │◄───────│ -Coordinator (gpt-5-   │◄────────│              ▼                               │
-└────────┘       │ rate limit)  │        │ mini) + MCP tool       │         │  nexroza.workflow ── Table Storage (8 tables)│
+└────────┘       │ rate limit)  │        │ mini) + MCP tool       │         │  receptionist.workflow ─ Table Storage (8 tables)│
                  └──────────────┘        └───────────────────────┘         │       │  ▲                                   │
                                                                             │       ▼  │ queue sms-outbound ─► SMS provider │
    technician phone ◄──── SMS (mock | Twilio | ACS) ◄───────────────────────│  process_sms_outbound      (mock today)      │
@@ -101,7 +101,7 @@ callback phone (full or last 4 digits); internal ids are never returned.
 Operators can inspect a request with `GET /api/ops/requests/{reference}`
 (master key; phone redacted).
 
-### Database (Azure Table Storage, `nexroza/store.py`)
+### Database (Azure Table Storage, `receptionist/store.py`)
 
 | Table | PK / RK | Contents |
 |-------|---------|----------|
@@ -114,13 +114,13 @@ Operators can inspect a request with `GET /api/ops/requests/{reference}`
 | `Bookings` | request_id / id | technician_id, calendar_id, graph_event_id, start/end |
 | `Idempotency` | `idem` / sha256(scope:key) | create retries and inbound provider message ids |
 
-Seed data (`nexroza/seed.py`): John (general_plumbing, water_heaters), Sara
+Seed data (`receptionist/seed.py`): John (general_plumbing, water_heaters), Sara
 (drain_services, general_plumbing), Michael (water_heaters, general_plumbing);
 Toronto FSA prefix `M` (+ `L1` for Sara/Michael); Mon–Sat schedules; phones
 are fictional `+1555…` placeholders. Set real numbers with
 `POST /api/ops/seed` (master key) body `{"phones": {"tech_john": "+1…"}}`.
 
-### State machine (`nexroza/models.py`)
+### State machine (`receptionist/models.py`)
 
 ```
 new → matching → awaiting_technician → technician_proposed_time → awaiting_customer_confirmation → confirmed
@@ -130,7 +130,7 @@ new → matching → awaiting_technician → technician_proposed_time → awaiti
 ```
 Invalid transitions raise `invalid_transition` and are covered by tests.
 
-### SMS providers (`nexroza/sms.py`)
+### SMS providers (`receptionist/sms.py`)
 
 | Provider | Send | Inbound webhook auth | Status |
 |----------|------|----------------------|--------|
@@ -174,22 +174,29 @@ SMS goes to the owner-controlled test number, then remove it.
 ## Repository layout
 
 ```
-src/FunctionsMcpTool/        Function App: function_app.py (triggers), nexroza/ (workflow, store, graph, sms, matching, replies, seed), tests/
-tools/authorize_outlook.py   one-time owner authorization + cache upload + verification
-foundry/                     agent instructions/version, create_connection.py, test_agent.py, test_mcp_workflow.py, test_e2e_conversation.py
+backend/                     Function App: function_app.py (triggers), receptionist/ (workflow, store, graph, sms, matching, replies, seed), tests/
+agent/                       agent instructions (instructions.md) and the published version (agent-version.json)
+scripts/                     authorize_outlook.py (one-time owner authorization), create_connection.py, twilio_ops.py, deployconf.py
+scripts/e2e/                 live checks against Azure: agent_smoke.py, mcp_workflow.py, conversation.py, twilio_hybrid.py
 web/INTEGRATION.md           website integration contract; web/test_client/ minimal backend route + mobile widget
 infra/                       azd Bicep (main.bicep, app/*.bicep) + monitoring.bicep
 ```
 
 ## Local development
 
-```powershell
-cd src\FunctionsMcpTool
-py -3.14 -m venv .venv                     # Function App runs Python 3.13; 3.13+ locally
-.venv\Scripts\python.exe -m pip install -r requirements.txt pytest pyflakes
-.venv\Scripts\python.exe -m pytest tests -q   # pure unit tests, no Azure access
-.venv\Scripts\python.exe -m pyflakes function_app.py
+Python 3.13 and [uv](https://docs.astral.sh/uv/) are the only prerequisites; uv
+reads `.python-version` and `uv.lock`, so every machine gets the same versions.
+
+```bash
+uv sync                                   # .venv with runtime, dev and ops dependencies
+uv run pre-commit install                 # ruff, mypy, uv-lock/export on every commit
+uv run pytest                             # unit tests only, no Azure access
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
 ```
+
+Add a dependency with `uv add <package>` (runtime) or `uv add --group dev <package>`;
+the pre-commit hook regenerates `backend/requirements.txt` from `uv.lock`.
 
 `local.settings.json` is git-ignored. To run tools locally against the real
 token cache (needs `az login` and Storage Blob Data Owner on the storage
@@ -198,16 +205,20 @@ account, which `infra/app/rbac.bicep` grants to the deployer):
 ```powershell
 $env:GRAPH_CLIENT_ID="<graph-client-id>"
 $env:AzureWebJobsStorage__blobServiceUri="https://<storage-account>.blob.core.windows.net/"
-.venv\Scripts\python.exe -c "import function_app as f; print(f.status._function.get_user_function()(None).get_body().decode())"
+uv run --directory backend python -c "import function_app as f; print(f.status._function.get_user_function()(None).get_body().decode())"
 ```
 
 ## Azure deployment
 
-```powershell
-cd src\FunctionsMcpTool
+```bash
+# from the repository root (azure.yaml is there)
 azd deploy            # code only — the normal path
 azd provision --preview   # what-if; run `azd provision` only when infra/*.bicep changed
 ```
+
+If you deployed before the repository moved `azure.yaml` to the root, move
+your local `src/FunctionsMcpTool/.azure/` folder to `.azure/` at the root so
+azd finds the existing environment.
 
 azd environment `nexroza-calendar-mcp` holds `GRAPH_CLIENT_ID` and
 `UNAUTHENTICATED_CLIENT_ACTION=AllowAnonymous`, which `infra/main.parameters.json`
@@ -217,7 +228,7 @@ Monitoring is a separate resource-group deployment (see [Monitoring](#monitoring
 ## One-time Outlook owner authorization
 
 ```powershell
-src\FunctionsMcpTool\.venv\Scripts\python.exe tools\authorize_outlook.py
+uv run scripts/authorize_outlook.py
 ```
 
 1. A **private** Edge/Chrome window opens with a forced fresh login. Sign in
@@ -253,7 +264,7 @@ Everything is in the existing project — no duplicate resources.
 | Item | Value |
 |------|-------|
 | Project endpoint | `https://<foundry-account>.services.ai.azure.com/api/projects/<foundry-project>` |
-| Agent | `Plumbing-Service-Coordinator` (latest version carries the instructions in `foundry/agent-instructions.md` and the MCP tool) |
+| Agent | `Plumbing-Service-Coordinator` (latest version carries the instructions in `agent/instructions.md` and the MCP tool) |
 | Project connection | `nexroza-calendar-mcp` — category `RemoteTool`, auth `CustomKeys`, stores the header `x-functions-key` = Function `mcp_extension` system key |
 | MCP tool | `server_label: nexroza_calendar`, `project_connection_id: nexroza-calendar-mcp`, `require_approval: never`, `allowed_tools: [list_technician_calendars, get_technician_work_status]` |
 
@@ -261,28 +272,28 @@ Re-create / update without the portal:
 
 ```powershell
 # (re)create the connection / rotate the key — reads the key from Azure, never prints it:
-src\FunctionsMcpTool\.venv\Scripts\python.exe foundry\create_connection.py
+uv run scripts/create_connection.py
 # publish a new agent version from the tracked definition:
 az rest --method post --resource https://ai.azure.com `
   --url "https://<foundry-account>.services.ai.azure.com/api/projects/<foundry-project>/agents/Plumbing-Service-Coordinator/versions?api-version=2025-11-15-preview" `
-  --headers "Content-Type=application/json" --body @foundry/agent-version.json
+  --headers "Content-Type=application/json" --body @agent/agent-version.json
 ```
 
-`foundry/agent-version.json` is generated from `foundry/agent-instructions.md`
+`agent/agent-version.json` is generated from `agent/instructions.md`
 (no secrets; the key lives only in the project connection).
 
 ### Website integration (for the web developer)
 
-Full contract: [web/INTEGRATION.md](web/INTEGRATION.md). Runnable reference: `python web/test_client/server.py` (backend route `/api/chat` with sessions, validation, rate limiting, honeypot; mobile-friendly widget with consent notice, loading/error states and a tracking-reference shortcut).
+Full contract: [web/INTEGRATION.md](web/INTEGRATION.md). Runnable reference: `uv run web/test_client/server.py` (backend route `/api/chat` with sessions, validation, rate limiting, honeypot; mobile-friendly widget with consent notice, loading/error states and a tracking-reference shortcut).
 
 The website **backend** (never the browser) calls the Foundry Responses API
-with the agent reference. Minimal Python (`pip install "azure-ai-projects>=2.0.0" openai`):
+with the agent reference. Minimal Python (`azure-ai-projects>=2.0.0` and `openai`):
 
 ```python
 from azure.ai.projects import AIProjectClient
-from azure.identity import (
-    DefaultAzureCredential,
-)  # managed identity / service principal with "Azure AI User" on the project
+from azure.identity import DefaultAzureCredential
+
+# DefaultAzureCredential: managed identity or a service principal with "Azure AI User" on the project
 
 project = AIProjectClient(
     endpoint="https://<foundry-account>.services.ai.azure.com/api/projects/<foundry-project>",
@@ -305,7 +316,7 @@ Requirements for the site:
   **Azure AI User** role on the project. Do not put Foundry or Function keys in
   browser code.
 * Customers are never asked to sign in; the MCP key never leaves Foundry.
-* `foundry/test_agent.py` is a ready-made regression test of the whole path.
+* `scripts/e2e/agent_smoke.py` is a ready-made regression test of the whole path.
 
 ## Required settings and secret-handling rules
 
@@ -344,17 +355,17 @@ read with `az functionapp keys list` into variables, never typed or printed;
 
 | Layer | Command | Expect |
 |-------|---------|--------|
-| Unit | `pytest tests -q` (in `src/FunctionsMcpTool`) | 39 passed: validation, transitions, matching/area/schedule, OFF/SICK/VACATION exclusion, ON_CALL fallback, DST, duplicate webhooks, decline, timeout, fallback, confirmation, Graph failure, concurrency, secure lookup, injection, SMS failure, provider signatures |
-| Twilio hybrid live test | `foundry/test_twilio_hybrid.py [--resume]` | one real outbound SMS + Twilio-signed delivery callback; simulated carrier step with a correctly signed inbound webhook; 403 on missing/invalid signature; duplicate ignored; MCP + agent read the proposal |
-| Deployed workflow | `foundry\test_mcp_workflow.py` | create → match → send → queue → signed webhook (403 on bad signature, duplicate ignored) → status → confirm → Outlook event → cleanup |
+| Unit | `uv run pytest` (repository root) | 38 passed: validation, transitions, matching/area/schedule, OFF/SICK/VACATION exclusion, ON_CALL fallback, DST, duplicate webhooks, decline, timeout, fallback, confirmation, Graph failure, concurrency, secure lookup, injection, SMS failure, provider signatures |
+| Twilio hybrid live test | `uv run scripts/e2e/twilio_hybrid.py [--resume]` | one real outbound SMS + Twilio-signed delivery callback; simulated carrier step with a correctly signed inbound webhook; 403 on missing/invalid signature; duplicate ignored; MCP + agent read the proposal |
+| Deployed workflow | `uv run scripts/e2e/mcp_workflow.py` | create → match → send → queue → signed webhook (403 on bad signature, duplicate ignored) → status → confirm → Outlook event → cleanup |
 | Poison queue | enqueue a malformed message on `sms-outbound` | `POISON_MESSAGE` trace and `poison_sms_outbound` invocation |
-| Web client | `python web/test_client/server.py` | `/api/chat` 200 / 400 / 429 behaviour |
+| Web client | `uv run web/test_client/server.py` | `/api/chat` 200 / 400 / 429 behaviour |
 | Function health | `curl -H "x-functions-key: $FKEY" https://<function-app>.azurewebsites.net/api/status` | `200 … "outlook_connected": true` |
 | MCP auth | POST `/runtime/webhooks/mcp` without key | `401` |
 | MCP tools | POST `tools/list`, `tools/call` with `x-functions-key` | both tools; JSON statuses |
 | Stored authorization | `tools\authorize_outlook.py --verify-only` | silent refresh OK, 3 calendars found |
-| Foundry availability | `foundry\test_agent.py` (or with a quoted question) | tool call logged for every availability answer |
-| Foundry full conversation | `foundry\test_e2e_conversation.py` | safety check → details → reference → technician reply (webhook) → status → confirm → `confirmed` |
+| Foundry availability | `uv run scripts/e2e/agent_smoke.py` (or with a quoted question) | tool call logged for every availability answer |
+| Foundry full conversation | `uv run scripts/e2e/conversation.py` | safety check → details → reference → technician reply (webhook) → status → confirm → `confirmed` |
 
 ## Monitoring
 
@@ -375,11 +386,11 @@ no traffic. Emails go to action group `ag-nexroza-calendar`; alerts carry marker
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
 | `server_error` during owner sign-in, no description | stale Microsoft-account browser session | the script already uses a private window; make sure you typed the password (fresh login) |
-| `/api/status` → 503 `not_authorized` | token cache missing | run `tools/authorize_outlook.py` |
-| `/api/status` → 503 `reauthorization_required` | refresh token revoked/expired | run `tools/authorize_outlook.py` |
+| `/api/status` → 503 `not_authorized` | token cache missing | run `scripts/authorize_outlook.py` |
+| `/api/status` → 503 `reauthorization_required` | refresh token revoked/expired | run `scripts/authorize_outlook.py` |
 | `CALENDAR_NOT_FOUND` / `missing_calendars` | calendar renamed/deleted in Outlook | recreate with the exact name |
 | MCP `401` from Foundry | key rotated | update connection `nexroza-calendar-mcp` |
-| Agent answers without a tool call | instructions changed | re-publish from `foundry/agent-version.json`; run `foundry/test_agent.py` |
+| Agent answers without a tool call | instructions changed | re-publish from `agent/agent-version.json`; run `scripts/e2e/agent_smoke.py` |
 | `TypeError … correlation_id` in logs | `msal.acquire_token_silent` does not accept that kwarg | keep the call as in `function_app.py` |
 | Logs: App Insights via Log Analytics `log-<token>` | | `AppTraces | where Message has "correlation_id=<id>"` |
 
