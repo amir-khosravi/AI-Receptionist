@@ -6,7 +6,7 @@ and stores it in the project connection ``nexroza-calendar-mcp`` as the
 never printed. Re-run after rotating the Function key.
 
 Requires: az login with rights on both resource groups.
-    python foundry/create_connection.py
+    uv run scripts/create_connection.py
 """
 
 from __future__ import annotations

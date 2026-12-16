@@ -9,7 +9,7 @@ is removed from the owner's calendar and duplicate/failure paths are checked.
 Reads the mcp_extension key, master key and SMS_WEBHOOK_SECRET with the Azure
 CLI into memory; prints none of them. Requires az login.
 
-    python foundry/test_mcp_workflow.py [--keep-event] [--date YYYY-MM-DD]
+    uv run scripts/e2e/mcp_workflow.py [--keep-event] [--date YYYY-MM-DD]
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import deployconf as cfg  # noqa: E402
 
 cfg.require("NEXROZA_RESOURCE_GROUP", "NEXROZA_FUNCTION_APP", "NEXROZA_STORAGE_ACCOUNT", "GRAPH_CLIENT_ID")
@@ -178,7 +178,6 @@ def main() -> None:
     if not args.keep_event:
         event_id = view["bookings"][0]["graph_event_id"]
         # remove the test booking from the owner's calendar using the Function's own Graph client locally
-        sys.path.insert(0, "src/FunctionsMcpTool")
         os.environ.setdefault("AzureWebJobsStorage__blobServiceUri", cfg.BLOB_ENDPOINT)
         from nexroza.graph import GraphClient
         GraphClient().delete_event(event_id, "e2e-cleanup")

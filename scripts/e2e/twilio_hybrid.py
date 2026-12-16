@@ -8,7 +8,7 @@ Simulated: only the carrier transport of the technician's reply - we build the e
 Prints no secrets, no full phone numbers, no message SIDs, no signatures.
 Never confirms a booking. Requires az login.
 
-    python foundry/test_twilio_hybrid.py
+    uv run scripts/e2e/twilio_hybrid.py
 """
 
 from __future__ import annotations
@@ -26,10 +26,10 @@ from zoneinfo import ZoneInfo
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "FunctionsMcpTool"))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from nexroza.sms import TwilioSmsProvider  # noqa: E402
 from nexroza.util import redact_phone  # noqa: E402
-from test_mcp_workflow import BASE, Mcp, admin_view, wait_for  # noqa: E402
+from mcp_workflow import BASE, Mcp, admin_view, wait_for  # noqa: E402
 import deployconf as cfg  # noqa: E402
 
 RG, APP = cfg.RG, cfg.APP

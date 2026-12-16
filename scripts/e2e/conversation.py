@@ -10,7 +10,7 @@
 Also: duplicate confirm, a prompt-injection turn, and a status probe with the
 wrong phone. Reads keys with az into memory; prints no secrets or full phones.
 
-    python foundry/test_e2e_conversation.py [--keep-event]
+    uv run scripts/e2e/conversation.py [--keep-event]
 """
 
 from __future__ import annotations
@@ -28,7 +28,8 @@ from azure.ai.projects import AIProjectClient
 from azure.identity import AzureCliCredential
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_mcp_workflow import admin_view, keys, technician_phone, wait_for, webhook  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from mcp_workflow import admin_view, keys, technician_phone, wait_for, webhook  # noqa: E402
 
 import deployconf as cfg  # noqa: E402
 
@@ -142,7 +143,6 @@ def main() -> None:
     assert len(admin_view(master, token)["bookings"]) == 1
 
     if not args.keep_event:
-        sys.path.insert(0, "src/FunctionsMcpTool")
         os.environ.setdefault("AzureWebJobsStorage__blobServiceUri", cfg.BLOB_ENDPOINT)
         from nexroza.graph import GraphClient
         GraphClient().delete_event(view["bookings"][0]["graph_event_id"], "conv-cleanup")
