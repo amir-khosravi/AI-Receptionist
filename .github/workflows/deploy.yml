@@ -1,0 +1,51 @@
+# Continuous delivery: every push to main that passes CI goes to dev, then waits for a
+# person to approve prod. The approval is a required reviewer on the GitHub "prod"
+# environment (Settings > Environments), so it cannot be skipped from this file.
+#
+# Off until the Azure side is set up: set the repository variable AZURE_DEPLOY_ENABLED=true
+# after the one-time setup in docs/OPERATIONS.md ("Continuous deployment").
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One deployment at a time, and never cancel one halfway through a provision.
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  dev:
+    name: Dev
+    needs: ci
+    if: vars.AZURE_DEPLOY_ENABLED == 'true'
+    permissions:
+      contents: read
+      id-token: write # OIDC token for Azure; no Azure secret is stored in GitHub
+    uses: ./.github/workflows/azd-environment.yml
+    with:
+      environment: dev
+    secrets: inherit
+
+  prod:
+    name: Prod
+    needs: dev
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/azd-environment.yml
+    with:
+      environment: prod
+    secrets: inherit
