@@ -167,7 +167,7 @@ def main() -> None:
 
     if not args.keep_event:
         os.environ.setdefault("AzureWebJobsStorage__blobServiceUri", cfg.BLOB_ENDPOINT)
-        from nexroza.graph import GraphClient
+        from receptionist.graph import GraphClient
 
         GraphClient().delete_event(view["bookings"][0]["graph_event_id"], "conv-cleanup")
         print("\n   test event removed from Outlook")

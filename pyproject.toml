@@ -46,7 +46,7 @@ requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["backend/nexroza"]
+packages = ["backend/receptionist"]
 
 [tool.pytest.ini_options]
 # Unit tests only. Live Azure checks live in scripts/e2e/ and are never collected.
@@ -66,7 +66,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["nexroza"]
+known-first-party = ["receptionist"]
 
 [tool.mypy]
 python_version = "3.13"
@@ -90,11 +90,11 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = [
     "function_app",
-    "nexroza.graph",
-    "nexroza.matching",
-    "nexroza.seed",
-    "nexroza.store",
-    "nexroza.workflow",
+    "receptionist.graph",
+    "receptionist.matching",
+    "receptionist.seed",
+    "receptionist.store",
+    "receptionist.workflow",
     "tests.*",
 ]
 ignore_errors = true

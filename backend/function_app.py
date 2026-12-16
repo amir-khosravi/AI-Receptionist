@@ -1,4 +1,4 @@
-"""Nexroza Plumbing service-request MCP server (Azure Functions, Python).
+"""AI Receptionist service-request MCP server (Azure Functions, Python).
 
 MCP tools (called by the Microsoft Foundry agent, protected by the
 ``mcp_extension`` system key):
@@ -17,7 +17,7 @@ Async plumbing:
     timer outlook_heartbeat    Outlook authorization health
 
 The owner's delegated Graph token is refreshed silently from blob storage
-(see nexroza/graph.py); website visitors never sign in to Microsoft.
+(see receptionist/graph.py); website visitors never sign in to Microsoft.
 """
 
 from __future__ import annotations
@@ -31,16 +31,16 @@ from datetime import datetime
 
 import azure.functions as func
 
-from nexroza import models as m
-from nexroza.graph import GraphClient, GraphError, OutlookAuthorizationError, day_status
-from nexroza.seed import seed as seed_data
-from nexroza.sms import InboundSms, WebhookSignatureError, get_provider
-from nexroza.store import TableStore
-from nexroza.util import iso_utc, mask_id, redact_phone
-from nexroza.workflow import INBOUND_QUEUE, OUTBOUND_QUEUE, Queue, Workflow, azure_queue_sender
+from receptionist import models as m
+from receptionist.graph import GraphClient, GraphError, OutlookAuthorizationError, day_status
+from receptionist.seed import seed as seed_data
+from receptionist.sms import InboundSms, WebhookSignatureError, get_provider
+from receptionist.store import TableStore
+from receptionist.util import iso_utc, mask_id, redact_phone
+from receptionist.workflow import INBOUND_QUEUE, OUTBOUND_QUEUE, Queue, Workflow, azure_queue_sender
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.FUNCTION)
-logger = logging.getLogger("nexroza.app")
+logger = logging.getLogger("receptionist.app")
 
 _workflow: Workflow | None = None
 
@@ -561,7 +561,7 @@ def ops_seed(req: func.HttpRequest) -> func.HttpResponse:
 @app.route(route="ops/requests/{tracking}", methods=["GET"], auth_level=func.AuthLevel.ADMIN)
 def ops_request(req: func.HttpRequest) -> func.HttpResponse:
     """Operator view of one request by tracking reference (master key): status, events, sms attempts (redacted)."""
-    from nexroza.util import sha256
+    from receptionist.util import sha256
 
     token = (req.route_params.get("tracking") or "").upper()
     wf = workflow()

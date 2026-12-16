@@ -1,4 +1,4 @@
-"""One-time Outlook authorization for the Nexroza calendar MCP server.
+"""One-time Outlook authorization for the AI Receptionist MCP server.
 
 Run this on an administrator's machine (needs ``az login`` with the Azure
 account that owns the deployment). It:

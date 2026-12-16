@@ -252,7 +252,7 @@ def main() -> None:
         event_id = view["bookings"][0]["graph_event_id"]
         # remove the test booking from the owner's calendar using the Function's own Graph client locally
         os.environ.setdefault("AzureWebJobsStorage__blobServiceUri", cfg.BLOB_ENDPOINT)
-        from nexroza.graph import GraphClient
+        from receptionist.graph import GraphClient
 
         GraphClient().delete_event(event_id, "e2e-cleanup")
         print("[10] test event removed from Outlook")

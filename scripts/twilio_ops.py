@@ -1,4 +1,4 @@
-"""Twilio operations for the Nexroza SMS integration - no secrets printed.
+"""Twilio operations for the AI Receptionist SMS integration - no secrets printed.
 
 Credentials are read from the Function App's app settings (TWILIO_ACCOUNT_SID,
 TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER) into memory with the Azure CLI; phone
@@ -22,7 +22,7 @@ import requests
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deployconf as cfg
 
-from nexroza.util import redact_phone
+from receptionist.util import redact_phone
 
 cfg.require("NEXROZA_RESOURCE_GROUP", "NEXROZA_FUNCTION_APP")
 RG, APP, BASE = cfg.RG, cfg.APP, cfg.BASE

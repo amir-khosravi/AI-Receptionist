@@ -24,7 +24,7 @@ from typing import Protocol
 
 from .util import iso_utc, mask_id, new_id, normalize_phone, redact_phone
 
-logger = logging.getLogger("nexroza.sms")
+logger = logging.getLogger("receptionist.sms")
 
 
 @dataclass

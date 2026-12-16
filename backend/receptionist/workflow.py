@@ -41,7 +41,7 @@ from .util import (
     toronto_local,
 )
 
-logger = logging.getLogger("nexroza.workflow")
+logger = logging.getLogger("receptionist.workflow")
 
 OUTBOUND_QUEUE = "sms-outbound"
 INBOUND_QUEUE = "sms-inbound"
