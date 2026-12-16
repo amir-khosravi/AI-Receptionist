@@ -296,11 +296,20 @@ def record_event(
     return store.insert("RequestEvents", entity)
 
 
-def claim_idempotency(store: Store, key: str, scope: str) -> bool:
-    """True the first time a key is seen; False on any repeat."""
+def _idempotency_row(key: str, scope: str) -> str:
     from .util import sha256
 
-    entity = {"PartitionKey": "idem", "RowKey": sha256(f"{scope}:{key}"), "scope": scope, "created_at": iso_utc()}
+    return sha256(f"{scope}:{key}")
+
+
+def idempotency_seen(store: Store, key: str, scope: str) -> bool:
+    """True when the key was already claimed (the work it guards has finished)."""
+    return store.get("Idempotency", "idem", _idempotency_row(key, scope)) is not None
+
+
+def claim_idempotency(store: Store, key: str, scope: str) -> bool:
+    """True the first time a key is seen; False on any repeat."""
+    entity = {"PartitionKey": "idem", "RowKey": _idempotency_row(key, scope), "scope": scope, "created_at": iso_utc()}
     try:
         store.insert("Idempotency", entity)
         return True
