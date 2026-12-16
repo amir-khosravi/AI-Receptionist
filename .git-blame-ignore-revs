@@ -1,0 +1,4 @@
+# Mechanical formatting commits; git blame skips them.
+# Enable locally: git config blame.ignoreRevsFile .git-blame-ignore-revs
+bf0466f49ef88ebe34a21541f41d1f058cdcfd5e
+5df946ed6e819134b9aaa8d6ff1b167f396ff472
