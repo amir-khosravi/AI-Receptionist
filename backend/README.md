@@ -12,7 +12,7 @@ azd deploy api          # deploy this app (azure.yaml is at the repository root)
 ```
 
 Files: `function_app.py` (MCP tools, `/api/status`, `outlook_heartbeat` timer),
-`nexroza/` (domain: workflow, store, graph, sms, matching, replies),
+`receptionist/` (domain: workflow, store, graph, sms, matching, replies),
 `host.json` (MCP endpoint requires the `mcp_extension` system key), `tests/`.
 
 `requirements.txt` is generated from `uv.lock` by a pre-commit hook so the

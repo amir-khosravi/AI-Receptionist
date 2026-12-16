@@ -30,8 +30,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import deployconf as cfg
 from mcp_workflow import BASE, Mcp, admin_view, wait_for
 
-from nexroza.sms import TwilioSmsProvider
-from nexroza.util import redact_phone
+from receptionist.sms import TwilioSmsProvider
+from receptionist.util import redact_phone
 
 RG, APP = cfg.RG, cfg.APP
 WEBHOOK = f"{BASE}/api/sms/inbound"
@@ -106,7 +106,7 @@ def resume_latest(customer_phone: str) -> str:
     from azure.data.tables import TableClient, UpdateMode
     from azure.identity import AzureCliCredential
 
-    from nexroza.util import new_tracking_token, normalize_phone, sha256
+    from receptionist.util import new_tracking_token, normalize_phone, sha256
 
     client = TableClient(endpoint=cfg.TABLE_ENDPOINT, table_name="ServiceRequests", credential=AzureCliCredential())
     rows = [

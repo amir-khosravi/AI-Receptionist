@@ -6,8 +6,8 @@ from zoneinfo import ZoneInfo
 
 os.environ.setdefault("GRAPH_CLIENT_ID", "00000000-0000-0000-0000-000000000000")
 
-from nexroza import graph as fa
-from nexroza import util
+from receptionist import graph as fa
+from receptionist import util
 
 TZ = ZoneInfo("America/Toronto")
 

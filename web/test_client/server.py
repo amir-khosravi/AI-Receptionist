@@ -1,4 +1,4 @@
-"""Minimal standalone test client for the Nexroza chat widget.
+"""Minimal standalone test client for the AI Receptionist chat widget.
 
 Serves index.html and a POST /api/chat route that forwards messages to the
 Foundry agent with the caller's Entra identity (az login locally; managed
@@ -40,7 +40,7 @@ RATE_LIMIT = (20, 300)  # 20 messages per 5 minutes per session and per IP
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-log = logging.getLogger("nexroza.web")
+log = logging.getLogger("receptionist.web")
 
 _client = AIProjectClient(endpoint=PROJECT_ENDPOINT, credential=DefaultAzureCredential()).get_openai_client()
 _sessions: dict[str, dict] = {}  # session_id -> {"previous": response_id, "seen": ts}
@@ -137,5 +137,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    log.info("Nexroza test client on http://localhost:%d (agent %s)", PORT, AGENT_NAME)
+    log.info("AI Receptionist test client on http://localhost:%d (agent %s)", PORT, AGENT_NAME)
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

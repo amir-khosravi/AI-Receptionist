@@ -10,13 +10,13 @@ import pytest
 os.environ.setdefault("GRAPH_CLIENT_ID", "00000000-0000-0000-0000-000000000000")
 os.environ["SMS_WEBHOOK_SECRET"] = "test-secret"
 
-from nexroza import models as m
-from nexroza.graph import GraphError
-from nexroza.replies import interpret_reply
-from nexroza.sms import InboundSms, MockSmsProvider, WebhookSignatureError
-from nexroza.store import MemoryStore
-from nexroza.util import TORONTO_TZ, normalize_phone, redact_phone
-from nexroza.workflow import OUTBOUND_QUEUE, Queue, Workflow
+from receptionist import models as m
+from receptionist.graph import GraphError
+from receptionist.replies import interpret_reply
+from receptionist.sms import InboundSms, MockSmsProvider, WebhookSignatureError
+from receptionist.store import MemoryStore
+from receptionist.util import TORONTO_TZ, normalize_phone, redact_phone
+from receptionist.workflow import OUTBOUND_QUEUE, Queue, Workflow
 
 # Wednesday 2026-09-16 (a normal weekday for every seeded schedule)
 DAY = "2026-09-16"
@@ -46,7 +46,7 @@ class FakeGraph:
         return dict(CAL)
 
     def calendar_view(self, calendar_id, start, end, correlation_id):
-        from nexroza.graph import overlaps
+        from receptionist.graph import overlaps
 
         return [e for e in self.events[calendar_id] if overlaps(e, start, end)]
 
@@ -452,7 +452,7 @@ def test_mock_webhook_signature_required():
 
 
 def test_twilio_signature_validation():
-    from nexroza.sms import TwilioSmsProvider
+    from receptionist.sms import TwilioSmsProvider
 
     provider = TwilioSmsProvider(account_sid="AC1", auth_token="tok", from_number="+10000000000")
     url = "https://example.com/api/sms/inbound"
@@ -479,7 +479,7 @@ def test_redaction_and_reply_parsing():
 
 
 def test_outlook_failure_surfaces_as_safe_error(wf):
-    from nexroza.graph import OutlookAuthorizationError
+    from receptionist.graph import OutlookAuthorizationError
 
     wf.graph.fail_all = OutlookAuthorizationError("reauthorization_required", "renew")
     created = create(wf)
@@ -495,7 +495,7 @@ def test_outlook_failure_surfaces_as_safe_error(wf):
 
 
 def test_twilio_signature_accepts_canonical_public_url_and_port_variants(monkeypatch):
-    from nexroza.sms import TwilioSmsProvider
+    from receptionist.sms import TwilioSmsProvider
 
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://func-api-example.azurewebsites.net")
     provider = TwilioSmsProvider(account_sid="AC1", auth_token="tok", from_number="+10000000000")
@@ -520,7 +520,7 @@ def test_twilio_signature_accepts_canonical_public_url_and_port_variants(monkeyp
 
 
 def test_twilio_status_callback_parse(monkeypatch):
-    from nexroza.sms import TwilioSmsProvider, WebhookSignatureError
+    from receptionist.sms import TwilioSmsProvider, WebhookSignatureError
 
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.com")
     provider = TwilioSmsProvider(account_sid="AC1", auth_token="tok", from_number="+10000000000")
@@ -538,7 +538,7 @@ def test_twilio_status_callback_parse(monkeypatch):
 
 def test_twilio_send_failure_is_reported_not_masked(monkeypatch):
     """A real provider failure must surface as failed - never as a mock success."""
-    from nexroza.sms import TwilioSmsProvider
+    from receptionist.sms import TwilioSmsProvider
 
     class FailingSession:
         def post(self, *a, **k):
@@ -563,7 +563,7 @@ def test_twilio_send_failure_is_reported_not_masked(monkeypatch):
 
 
 def test_twilio_trial_template_mode_is_explicit_and_off_by_default(monkeypatch):
-    from nexroza.sms import TwilioSmsProvider
+    from receptionist.sms import TwilioSmsProvider
 
     seen = {}
 

@@ -22,7 +22,7 @@ from azure.storage.blob import BlobServiceClient, ContainerClient
 
 from .util import TORONTO_TZ, TORONTO_TZ_NAME, local_day_window
 
-logger = logging.getLogger("nexroza.graph")
+logger = logging.getLogger("receptionist.graph")
 
 GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0"
 SCOPES = ["User.Read", "Calendars.ReadWrite"]
