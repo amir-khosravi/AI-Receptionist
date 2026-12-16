@@ -25,6 +25,7 @@ dev = [
     "mypy>=1.13",
     "pre-commit>=4.0",
     "types-requests>=2.32",
+    "hypothesis>=6.177.0",
 ]
 # Operator scripts, live end-to-end checks and the local chat test client.
 ops = [
