@@ -25,6 +25,7 @@ dev = [
     "mypy>=1.13",
     "pre-commit>=4.0",
     "types-requests>=2.32",
+    "pytest-cov>=7.1.0",
 ]
 # Operator scripts, live end-to-end checks and the local chat test client.
 ops = [
@@ -52,6 +53,21 @@ packages = ["backend/receptionist"]
 # Unit tests only. Live Azure checks live in scripts/e2e/ and are never collected.
 testpaths = ["backend/tests"]
 addopts = "-q --strict-markers"
+markers = [
+    "integration: needs a local service such as Azurite; skipped when it is not configured",
+]
+
+[tool.coverage.run]
+# Domain code. function_app.py (trigger wiring) gets HTTP and queue trigger tests separately.
+source = ["backend/receptionist"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+# A ratchet like the mypy list: CI fails below this. Raise it as tests are added, never lower it.
+# Target: 85% on domain code (audit plan).
+fail_under = 75
 
 [tool.ruff]
 line-length = 120
