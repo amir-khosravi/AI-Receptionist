@@ -42,7 +42,7 @@ resource outlookAuthAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-pre
   location: location
   properties: {
     displayName: 'Nexroza: Outlook authorization or Graph failure'
-    description: 'The MCP server could not use the stored Outlook authorization (re-run tools/authorize_outlook.py) or Microsoft Graph returned errors.'
+    description: 'The MCP server could not use the stored Outlook authorization (re-run scripts/authorize_outlook.py) or Microsoft Graph returned errors.'
     severity: 1
     enabled: true
     evaluationFrequency: 'PT30M'

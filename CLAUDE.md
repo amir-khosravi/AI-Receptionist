@@ -1,0 +1,35 @@
+# AI Receptionist
+
+AI receptionist for field-service businesses: a Microsoft Foundry agent talks to
+customers and acts only through MCP tools on Azure Functions (Python). Technicians
+are contacted by SMS; bookings land in Outlook. Nexroza Plumbing is the fictional
+demo client, not the product name.
+
+## Layout
+- `backend/`      Azure Functions app: triggers in `function_app.py`, domain in `receptionist/`, unit tests in `tests/`
+- `agent/`        agent prompt (`instructions.md`, single source) and the published version JSON
+- `web/`          website integration contract and the standalone chat test client
+- `infra/`        Bicep for azd (`azure.yaml` is at the repo root)
+- `scripts/`      operator tooling; `scripts/e2e/` are live checks against Azure, never unit tests
+- `docs/`         `OPERATIONS.md` runbook, `adr/` one record per decision
+
+## Commands (from the repo root)
+- `uv sync` — install locked dependencies (Python 3.13 from `.python-version`)
+- `uv run pytest` — unit tests (only `backend/tests` is collected)
+- `uv run ruff check . && uv run ruff format --check .`
+- `uv run mypy`
+- `uv run pre-commit run --all-files` — everything the commit hook runs
+- `az bicep build --file infra/main.bicep`
+
+## Rules
+- The model proposes, the server decides: every state change and identity check lives in code, never only in the prompt.
+- Never block on a human: anything that waits goes through a queue or timer.
+- Every state change goes through the state machine in `receptionist/models.py`; add the transition and a test.
+- Never log or return full phone numbers, tracking references or message bodies.
+- Tests use `MemoryStore`, `FakeGraph` and the injected clock; never call real Azure or send SMS from unit tests.
+- Dependencies: `uv add`, never edit `backend/requirements.txt` (generated from `uv.lock`).
+- mypy has a ratchet list in `pyproject.toml`: remove a module once it passes, never add one.
+- New decision, new ADR in `docs/adr/` (copy `0000-template.md`).
+- Python 3.13, ruff line length 120, type hints on all public functions.
+- Work on a branch and open a PR with an "Interview notes" section; never push to `main`.
+- Ask before deploying to Azure, sending a real SMS or anything that costs money.
