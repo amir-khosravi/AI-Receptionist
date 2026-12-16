@@ -1,131 +1,28 @@
 """Workflow tests with in-memory store, fake Graph and the mock SMS provider."""
 
 import json
-import os
 import threading
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 import pytest
-
-os.environ.setdefault("GRAPH_CLIENT_ID", "00000000-0000-0000-0000-000000000000")
-os.environ["SMS_WEBHOOK_SECRET"] = "test-secret"
+from support import (
+    CUSTOMER,
+    DAY,
+    MICHAEL,
+    NOW,
+    create,
+    drain_outbound,
+    ev,
+    reply,
+    sent_to,
+    to_awaiting,
+)
 
 from receptionist import models as m
 from receptionist.graph import GraphError
 from receptionist.replies import interpret_reply
-from receptionist.sms import InboundSms, MockSmsProvider, WebhookSignatureError
-from receptionist.store import MemoryStore
-from receptionist.util import TORONTO_TZ, normalize_phone, redact_phone
-from receptionist.workflow import OUTBOUND_QUEUE, Queue, Workflow
-
-# Wednesday 2026-09-16 (a normal weekday for every seeded schedule)
-DAY = "2026-09-16"
-NOW = datetime(2026, 9, 16, 12, 0, tzinfo=TORONTO_TZ).astimezone(UTC)
-CAL = {"John - Plumbing": "cal_john", "Sara - Drain Services": "cal_sara", "Michael - Water Heaters": "cal_michael"}
-
-
-def ev(subject, start, end, all_day=False):
-    return {
-        "subject": subject,
-        "isAllDay": all_day,
-        "start": {"dateTime": start, "timeZone": "America/Toronto"},
-        "end": {"dateTime": end, "timeZone": "America/Toronto"},
-    }
-
-
-class FakeGraph:
-    def __init__(self):
-        self.events = {cid: [] for cid in CAL.values()}
-        self.created = []
-        self.fail_create = None
-        self.fail_all = None
-
-    def calendar_map(self, correlation_id):
-        if self.fail_all:
-            raise self.fail_all
-        return dict(CAL)
-
-    def calendar_view(self, calendar_id, start, end, correlation_id):
-        from receptionist.graph import overlaps
-
-        return [e for e in self.events[calendar_id] if overlaps(e, start, end)]
-
-    def create_event(self, calendar_id, subject, body, start, end, correlation_id, location=None):
-        if self.fail_create:
-            raise self.fail_create
-        event = {"id": f"evt_{len(self.created) + 1}", "subject": subject, "calendar": calendar_id}
-        self.created.append(event)
-        self.events[calendar_id].append(
-            ev(subject, start.replace(tzinfo=None).isoformat(), end.replace(tzinfo=None).isoformat())
-        )
-        return event
-
-
-class Clock:
-    def __init__(self, now=NOW):
-        self.now = now
-
-    def __call__(self):
-        return self.now
-
-
-@pytest.fixture
-def wf():
-    clock = Clock()
-    workflow = Workflow(MemoryStore(), FakeGraph(), MockSmsProvider(webhook_secret="test-secret"), Queue(), clock=clock)
-    workflow.clock_obj = clock
-    return workflow
-
-
-def create(wf, **overrides):
-    args = dict(
-        customer_name="Ali Test",
-        callback_phone="416-555-0199",
-        address="10 Test St, Scarborough",
-        postal_code="M1B 2K3",
-        service_type="water_heaters",
-        issue="gas water heater leaking",
-        preferred_date=DAY,
-        preferred_time_from="16:00",
-        preferred_time_to="20:00",
-        sms_consent=True,
-        is_emergency=False,
-    )
-    args.update(overrides)
-    return wf.create_service_request(**args)
-
-
-def drain_outbound(wf):
-    """Process every queued outbound SMS like the queue trigger would."""
-    results = []
-    while wf.queue.sent:
-        queue_name, payload = wf.queue.sent.pop(0)
-        assert queue_name == OUTBOUND_QUEUE
-        results.append(wf.process_outbound(payload))
-    return results
-
-
-def reply(wf, from_phone, body, message_id=None):
-    return wf.handle_inbound(
-        InboundSms(
-            "mock",
-            message_id or f"msg_{body}_{from_phone}",
-            normalize_phone(from_phone),
-            None,
-            body,
-            "2026-09-16T17:00:00Z",
-        )
-    )
-
-
-def to_awaiting(wf, **overrides):
-    created = create(wf, **overrides)
-    token, phone = created["tracking_reference"], "4165550199"
-    wf.find_matching_technicians(token, phone, "c")
-    sent = wf.send_technician_request(token, phone)
-    drain_outbound(wf)
-    return token, phone, sent
-
+from receptionist.sms import MockSmsProvider, WebhookSignatureError
+from receptionist.util import redact_phone
 
 # --------------------------------------------------------------------------- #
 # validation and state machine
@@ -154,7 +51,12 @@ def test_state_machine_rejects_invalid_transitions():
     assert m.can_transition(m.NEW, m.MATCHING)
     assert m.can_transition(m.AWAITING_TECHNICIAN, m.TECHNICIAN_PROPOSED_TIME)
     assert not m.can_transition(m.NEW, m.CONFIRMED)
-    assert not m.can_transition(m.CONFIRMED, m.CANCELLED)
+    assert m.can_transition(m.CONFIRMED, m.CANCELLED)  # a booking can be cancelled
+    assert not m.can_transition(m.CONFIRMED, m.FAILED)  # but never silently failed
+    assert not m.can_transition(m.AWAITING_CUSTOMER_CONFIRMATION, m.CONFIRMED)  # only through CONFIRMING
+    for terminal in m.TERMINAL_STATES:
+        assert m.TRANSITIONS[terminal] == set(), terminal
+    assert m.can_transition(m.TECHNICIAN_TIMED_OUT, m.AWAITING_TECHNICIAN)  # retryable
     assert not m.can_transition(m.AWAITING_TECHNICIAN, m.CONFIRMED)
     with pytest.raises(m.InvalidTransition):
         m.assert_transition(m.MATCHING, m.CONFIRMED)
@@ -366,25 +268,46 @@ def test_graph_failure_never_confirms(wf):
     token, phone, _ = to_awaiting(wf)
     reply(wf, "+15555550103", "5:30 PM")
     wf.get_service_request_status(token, phone)
-    wf.graph.fail_create = GraphError(503, "ServiceUnavailable", "down")
+    wf.graph.fail_update = GraphError(503, "ServiceUnavailable", "down")
     with pytest.raises(m.WorkflowError) as e:
         wf.confirm_booking(token, phone, True, "c")
     assert e.value.code == "booking_failed"
     entity = wf._request_by_token(token, phone)
-    assert entity["status"] == "awaiting_customer_confirmation" and entity["confirm_lock"] == ""
+    assert entity["status"] == "awaiting_customer_confirmation" and entity["lease_id"] == ""
     assert not wf.store.query("Bookings", f"PartitionKey eq '{entity['RowKey']}'")
+    wf.graph.fail_update = None
+    assert wf.confirm_booking(token, phone, True, "c")["confirmed"] is True
+
+
+def test_graph_failure_without_hold_never_confirms(wf):
+    token, phone, _ = to_awaiting(wf)
+    wf.graph.fail_create = GraphError(503, "ServiceUnavailable", "down")  # no hold either
+    reply(wf, "+15555550103", "5:30 PM")
+    entity = wf._request_by_token(token, phone)
+    assert entity["status"] == "technician_proposed_time" and entity["hold_event_id"] == ""
+    with pytest.raises(m.WorkflowError) as e:
+        wf.confirm_booking(token, phone, True, "c")
+    assert e.value.code == "booking_failed"
     wf.graph.fail_create = None
     assert wf.confirm_booking(token, phone, True, "c")["confirmed"] is True
+    assert len(wf.graph.booked()) == 1
 
 
 def test_confirm_rechecks_outlook_for_conflicts(wf):
     token, phone, _ = to_awaiting(wf)
     reply(wf, "+15555550103", "5:30 PM")
     wf.get_service_request_status(token, phone)
-    wf.graph.events["cal_michael"].append(ev("Customer job", f"{DAY}T17:00:00", f"{DAY}T18:00:00"))
+    wf.graph.add("cal_michael", "Customer job", f"{DAY}T17:00:00", f"{DAY}T18:00:00")
     with pytest.raises(m.WorkflowError) as e:
         wf.confirm_booking(token, phone, True, "c")
-    assert e.value.code == "slot_taken" and not wf.graph.created
+    assert e.value.code == "slot_taken"
+    drain_outbound(wf)
+    entity = wf._request_by_token(token, phone)
+    # the hold is released and the technician is asked for another time
+    assert entity["status"] == "awaiting_technician" and entity["offered_technicians"] == "tech_michael"
+    assert [e["subject"] for e in wf.graph.booked()] == ["Customer job"]
+    assert "another time" in sent_to(wf, MICHAEL)[-1]
+    assert "no longer free" in sent_to(wf, CUSTOMER)[-1]
 
 
 def test_concurrent_confirmation_only_one_wins(wf):
@@ -418,7 +341,8 @@ def test_customer_rejects_time_asks_technician_again(wf):
     out = wf.confirm_booking(token, phone, False, "c")
     assert out["confirmed"] is False and out["status"] == "awaiting_technician"
     drain_outbound(wf)
-    assert len(wf.sms.sent) == 2 and not wf.graph.created
+    assert len(sent_to(wf, MICHAEL)) == 2 and "another time" in sent_to(wf, MICHAEL)[1]
+    assert wf.graph.booked() == []  # the hold was released
 
 
 # --------------------------------------------------------------------------- #
