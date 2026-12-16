@@ -1,4 +1,4 @@
-# 0007. Booking lifecycle: holds, customer notices, cancel and reschedule, emergencies
+# 0011. Booking lifecycle: holds, customer notices, cancel and reschedule, emergencies
 
 - Status: Accepted
 - Date: 2026-12-16

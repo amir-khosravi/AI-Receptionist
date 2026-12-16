@@ -185,7 +185,7 @@ SMS goes to the owner-controlled test number, then remove it.
   (120), `MAX_CLARIFICATIONS` (2).
 * Confirmation race: the `confirming` state with a lease, a deterministic Graph
   `transactionId`, and a post-write conflict check. See
-  [ADR 0005](adr/0005-confirm-bookings-with-a-lease-and-idempotent-calendar-writes.md)
+  [ADR 0009](adr/0009-confirm-bookings-with-a-lease-and-idempotent-calendar-writes.md)
   and `backend/tests/test_booking_race.py`.
 
 ## Repository layout
