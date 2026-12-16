@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import secrets
 import uuid
@@ -11,6 +12,17 @@ from zoneinfo import ZoneInfo
 
 TORONTO_TZ_NAME = "America/Toronto"
 TORONTO_TZ = ZoneInfo(TORONTO_TZ_NAME)
+
+
+def secret_setting(name: str) -> str:
+    """Read a secret app setting, failing closed on an unresolved Key Vault reference.
+
+    When App Service cannot resolve ``@Microsoft.KeyVault(...)`` (secret missing, role not
+    yet assigned) it leaves the reference text in the setting. That text is public in the
+    repository, so using it as an HMAC key would let anyone forge a webhook. Treat it as unset.
+    """
+    value = os.environ.get(name, "")
+    return "" if value.startswith("@Microsoft.KeyVault(") else value
 
 
 def now_utc() -> datetime:
