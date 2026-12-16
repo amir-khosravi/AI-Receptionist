@@ -5,14 +5,20 @@
     "environmentName": {
       "value": "${AZURE_ENV_NAME}"
     },
+    "environmentType": {
+      "value": "${AZURE_ENV_TYPE=dev}"
+    },
     "location": {
       "value": "${AZURE_LOCATION}"
     },
     "principalId": {
       "value": "${AZURE_PRINCIPAL_ID}"
     },
+    "principalType": {
+      "value": "${AZURE_PRINCIPAL_TYPE=User}"
+    },
     "vnetEnabled": {
-      "value": "${VNET_ENABLED}"
+      "value": "${VNET_ENABLED=false}"
     },
     "serviceManagementReference": {
       "value": "${SERVICE_MANAGEMENT_REFERENCE}"
@@ -31,6 +37,36 @@
     },
     "smsWebhookSecret": {
       "value": "${SMS_WEBHOOK_SECRET}"
+    },
+    "twilioAuthToken": {
+      "value": "${TWILIO_AUTH_TOKEN}"
+    },
+    "twilioAccountSid": {
+      "value": "${TWILIO_ACCOUNT_SID}"
+    },
+    "twilioFromNumber": {
+      "value": "${TWILIO_FROM_NUMBER}"
+    },
+    "publicBaseUrl": {
+      "value": "${PUBLIC_BASE_URL}"
+    },
+    "alertEmail": {
+      "value": "${ALERT_EMAIL}"
+    },
+    "foundryEnabled": {
+      "value": "${FOUNDRY_ENABLED=true}"
+    },
+    "foundryLocation": {
+      "value": "${FOUNDRY_LOCATION=eastus2}"
+    },
+    "foundryModelName": {
+      "value": "${FOUNDRY_MODEL_NAME=gpt-5-mini}"
+    },
+    "foundryModelVersion": {
+      "value": "${FOUNDRY_MODEL_VERSION=2025-08-07}"
+    },
+    "foundryModelCapacity": {
+      "value": "${FOUNDRY_MODEL_CAPACITY=50}"
     }
   }
 }
