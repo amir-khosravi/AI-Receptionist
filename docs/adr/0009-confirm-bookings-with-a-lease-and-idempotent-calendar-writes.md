@@ -1,4 +1,4 @@
-# 0005. Confirm bookings with a lease and idempotent calendar writes
+# 0009. Confirm bookings with a lease and idempotent calendar writes
 
 - Status: Accepted
 - Date: 2026-12-16
@@ -27,7 +27,7 @@ both write.
    `confirmation_in_progress`. A lease that ran out (the caller crashed) is handed
    back by the expiry timer or taken over by the next caller.
 2. **Idempotent writes.** The proposed time is already a tentative hold on the
-   technician's calendar (see ADR 0007), so confirming is a `PATCH` of that event,
+   technician's calendar (see ADR 0011), so confirming is a `PATCH` of that event,
    which is idempotent by nature. When there is no hold, the event is created with
    a deterministic Graph `transactionId` (UUIDv5 of request id and proposed start),
    so a retried create returns the first event. If Graph answers a repeat with a
