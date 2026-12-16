@@ -6,6 +6,7 @@ written once by ``scripts/authorize_outlook.py``; this module only refreshes it.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
@@ -71,10 +72,8 @@ def _container_client() -> ContainerClient:
     global _container
     if _container is None:
         container = _blob_service_client().get_container_client(AUTH_CONTAINER)
-        try:
+        with contextlib.suppress(ResourceExistsError):
             container.create_container()
-        except ResourceExistsError:
-            pass
         _container = container
     return _container
 
@@ -124,8 +123,12 @@ class GraphClient:
             logger.info("Token cache refreshed and persisted")
         if not result or "access_token" not in result:
             error = (result or {}).get("error", "silent_auth_failed")
-            logger.error("Silent token acquisition failed: error=%s suberror=%s msal_correlation_id=%s",
-                         error, (result or {}).get("suberror"), (result or {}).get("correlation_id"))
+            logger.error(
+                "Silent token acquisition failed: error=%s suberror=%s msal_correlation_id=%s",
+                error,
+                (result or {}).get("suberror"),
+                (result or {}).get("correlation_id"),
+            )
             raise OutlookAuthorizationError(
                 "reauthorization_required",
                 f"Outlook authorization must be renewed by the business owner ({error}).",
@@ -155,8 +158,14 @@ class GraphClient:
             message = str(error.get("message", ""))[:300]
         except ValueError:
             code, message = "unknown", response.text[:300]
-        logger.error("Graph request failed: method=%s path=%s status=%s code=%s request-id=%s",
-                     method, path, response.status_code, code, response.headers.get("request-id"))
+        logger.error(
+            "Graph request failed: method=%s path=%s status=%s code=%s request-id=%s",
+            method,
+            path,
+            response.status_code,
+            code,
+            response.headers.get("request-id"),
+        )
         if response.status_code == 401:
             raise OutlookAuthorizationError("token_rejected", "Microsoft Graph rejected the stored authorization.")
         raise GraphError(response.status_code, code, message)
@@ -188,13 +197,27 @@ class GraphClient:
         )
         return [e for e in data.get("value", []) if overlaps(e, start, end)]
 
-    def create_event(self, calendar_id: str, subject: str, body_text: str, start: datetime, end: datetime,
-                     correlation_id: str, location: str | None = None) -> dict:
+    def create_event(
+        self,
+        calendar_id: str,
+        subject: str,
+        body_text: str,
+        start: datetime,
+        end: datetime,
+        correlation_id: str,
+        location: str | None = None,
+    ) -> dict:
         payload = {
             "subject": subject,
             "body": {"contentType": "text", "content": body_text},
-            "start": {"dateTime": start.astimezone(TORONTO_TZ).replace(tzinfo=None).isoformat(), "timeZone": TORONTO_TZ_NAME},
-            "end": {"dateTime": end.astimezone(TORONTO_TZ).replace(tzinfo=None).isoformat(), "timeZone": TORONTO_TZ_NAME},
+            "start": {
+                "dateTime": start.astimezone(TORONTO_TZ).replace(tzinfo=None).isoformat(),
+                "timeZone": TORONTO_TZ_NAME,
+            },
+            "end": {
+                "dateTime": end.astimezone(TORONTO_TZ).replace(tzinfo=None).isoformat(),
+                "timeZone": TORONTO_TZ_NAME,
+            },
             "showAs": "busy",
             "isReminderOn": True,
             "reminderMinutesBeforeStart": 60,
@@ -207,6 +230,7 @@ class GraphClient:
 # --------------------------------------------------------------------------- #
 # Pure helpers (unit-tested)
 # --------------------------------------------------------------------------- #
+
 
 def parse_graph_datetime(value: dict | None) -> datetime | None:
     if not value or not value.get("dateTime"):

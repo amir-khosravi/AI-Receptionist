@@ -27,8 +27,10 @@ from zoneinfo import ZoneInfo
 from azure.ai.projects import AIProjectClient
 from azure.identity import DefaultAzureCredential
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "foundry"))
-import deployconf as cfg  # noqa: E402
+sys.path.insert(
+    0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "foundry")
+)
+import deployconf as cfg
 
 PROJECT_ENDPOINT = os.environ.get("FOUNDRY_PROJECT_ENDPOINT") or cfg.PROJECT_ENDPOINT
 AGENT_NAME = cfg.AGENT_NAME
@@ -41,7 +43,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("nexroza.web")
 
 _client = AIProjectClient(endpoint=PROJECT_ENDPOINT, credential=DefaultAzureCredential()).get_openai_client()
-_sessions: dict[str, dict] = {}          # session_id -> {"previous": response_id, "seen": ts}
+_sessions: dict[str, dict] = {}  # session_id -> {"previous": response_id, "seen": ts}
 _hits: dict[str, deque] = defaultdict(deque)
 _lock = threading.Lock()
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -82,13 +84,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):  # noqa: N802
+    def do_GET(self):
         if self.path in ("/", "/index.html"):
             with open(os.path.join(HERE, "index.html"), "rb") as fh:
                 return self._send(200, fh.read(), "text/html; charset=utf-8")
         return self._send(404, b'{"error":"not_found"}')
 
-    def do_POST(self):  # noqa: N802
+    def do_POST(self):
         if self.path != "/api/chat":
             return self._send(404, b'{"error":"not_found"}')
         try:
@@ -104,18 +106,29 @@ class Handler(BaseHTTPRequestHandler):
             session_id = secrets.token_urlsafe(32)
         ip = self.client_address[0]
         if _limited(f"s:{session_id}") or _limited(f"ip:{ip}"):
-            return self._send(429, json.dumps({"status": "rate_limited", "session_id": session_id,
-                                               "reply": "You're sending messages too quickly. Please wait a minute."}).encode())
+            return self._send(
+                429,
+                json.dumps(
+                    {
+                        "status": "rate_limited",
+                        "session_id": session_id,
+                        "reply": "You're sending messages too quickly. Please wait a minute.",
+                    }
+                ).encode(),
+            )
         started = time.time()
         try:
             reply = _chat(session_id, message)
             status = 200
             body = {"status": "ok", "session_id": session_id, "reply": reply}
-        except Exception as exc:  # noqa: BLE001 - never leak details to the browser
+        except Exception as exc:
             log.warning("chat failed session=%s error=%s", session_id[:8], type(exc).__name__)
             status = 503 if "content_filter" not in str(exc) else 200
-            body = {"status": "unavailable" if status == 503 else "ok", "session_id": session_id,
-                    "reply": "Sorry, I couldn't process that. Please rephrase, or call our office."}
+            body = {
+                "status": "unavailable" if status == 503 else "ok",
+                "session_id": session_id,
+                "reply": "Sorry, I couldn't process that. Please rephrase, or call our office.",
+            }
         log.info("chat session=%s ms=%d status=%s", session_id[:8], int((time.time() - started) * 1000), status)
         return self._send(status, json.dumps(body).encode())
 

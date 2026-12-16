@@ -1,6 +1,6 @@
 """Unit tests for the pure availability rules in function_app.py (no Azure access)."""
+
 import os
-import sys
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -73,7 +73,9 @@ def test_overlap_excludes_neighbouring_all_day_events():
 
 def test_invalid_date_returns_error_json_without_graph():
     import json
+
     import function_app
+
     # The MCP decorator wraps the tool in an async shim; unwrap to the original.
     tool = function_app.get_technician_work_status._function.get_user_function().__wrapped__
     out = json.loads(tool("13/09/2026"))

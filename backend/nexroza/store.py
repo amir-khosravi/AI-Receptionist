@@ -19,19 +19,29 @@ Optimistic concurrency uses the entity ETag (``update(..., etag=...)``).
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
 import threading
-from typing import Any, Iterable, Protocol
+from collections.abc import Iterable
+from typing import Any, Protocol
 
-from azure.core.exceptions import HttpResponseError, ResourceExistsError, ResourceNotFoundError
 from azure.core import MatchConditions
+from azure.core.exceptions import HttpResponseError, ResourceExistsError, ResourceNotFoundError
 
 from .util import iso_utc, new_id
 
-TABLES = ["Technicians", "Skills", "ServiceRequests", "RequestEvents", "SmsMessages",
-          "Proposals", "Bookings", "Idempotency"]
+TABLES = [
+    "Technicians",
+    "Skills",
+    "ServiceRequests",
+    "RequestEvents",
+    "SmsMessages",
+    "Proposals",
+    "Bookings",
+    "Idempotency",
+]
 
 JSON_FIELDS = {"skills", "service_areas", "weekly_schedule", "candidates", "keywords", "payload"}
 
@@ -85,13 +95,16 @@ def _decode(entity: dict) -> dict:
 # Azure Table Storage
 # --------------------------------------------------------------------------- #
 
+
 class TableStore:
     def __init__(self, service_client=None):
         if service_client is None:
             from azure.data.tables import TableServiceClient
+
             table_uri = os.environ.get("AzureWebJobsStorage__tableServiceUri")
             if table_uri:
                 from azure.identity import DefaultAzureCredential
+
                 credential = DefaultAzureCredential(
                     managed_identity_client_id=os.environ.get("AzureWebJobsStorage__clientId"),
                     exclude_interactive_browser_credential=True,
@@ -111,10 +124,8 @@ class TableStore:
             client = self._clients.get(name)
             if client is None:
                 client = self._service.get_table_client(name)
-                try:
+                with contextlib.suppress(ResourceExistsError):
                     client.create_table()
-                except ResourceExistsError:
-                    pass
                 self._clients[name] = client
             return client
 
@@ -137,6 +148,7 @@ class TableStore:
 
     def update(self, table, entity, etag=None):
         from azure.data.tables import UpdateMode
+
         kwargs = {}
         if etag:
             kwargs = {"etag": etag, "match_condition": MatchConditions.IfNotModified}
@@ -164,6 +176,7 @@ class TableStore:
 # --------------------------------------------------------------------------- #
 # In-memory twin for unit tests (supports the small OData subset we use)
 # --------------------------------------------------------------------------- #
+
 
 class MemoryStore:
     def __init__(self):
@@ -234,9 +247,9 @@ def _match(row: dict, filter_: str) -> bool:
             return False
         if isinstance(actual, bool):
             value = value.lower() == "true"
-        if op == "eq" and not actual == value:
+        if op == "eq" and actual != value:
             return False
-        if op == "ne" and not actual != value:
+        if op == "ne" and actual == value:
             return False
         if op == "ge" and not str(actual) >= str(value):
             return False
@@ -257,8 +270,15 @@ _seq_lock = threading.Lock()
 _seq = 0
 
 
-def record_event(store: Store, request_id: str, kind: str, from_status: str | None,
-                 to_status: str | None, detail: dict | None = None, actor: str = "system") -> dict:
+def record_event(
+    store: Store,
+    request_id: str,
+    kind: str,
+    from_status: str | None,
+    to_status: str | None,
+    detail: dict | None = None,
+    actor: str = "system",
+) -> dict:
     global _seq
     with _seq_lock:
         _seq = (_seq + 1) % 10000
@@ -279,6 +299,7 @@ def record_event(store: Store, request_id: str, kind: str, from_status: str | No
 def claim_idempotency(store: Store, key: str, scope: str) -> bool:
     """True the first time a key is seen; False on any repeat."""
     from .util import sha256
+
     entity = {"PartitionKey": "idem", "RowKey": sha256(f"{scope}:{key}"), "scope": scope, "created_at": iso_utc()}
     try:
         store.insert("Idempotency", entity)

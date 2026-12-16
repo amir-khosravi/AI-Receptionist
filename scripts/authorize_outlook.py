@@ -46,7 +46,7 @@ from azure.identity import AzureCliCredential, AzureDeveloperCliCredential, Chai
 from azure.storage.blob import BlobServiceClient
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import deployconf as _cfg  # noqa: E402  (reads deploy.env / environment)
+import deployconf as _cfg
 
 DEFAULT_CLIENT_ID = _cfg.GRAPH_CLIENT_ID
 DEFAULT_STORAGE_ACCOUNT = _cfg.STORAGE
@@ -95,26 +95,27 @@ def _acquire_token_fresh_login(app: msal.PublicClientApplication, timeout: int =
     probe.close()
     redirect_uri = f"http://localhost:{port}"
 
-    flow = app.initiate_auth_code_flow(
-        SCOPES, redirect_uri=redirect_uri, prompt="login", response_mode="form_post"
-    )
+    flow = app.initiate_auth_code_flow(SCOPES, redirect_uri=redirect_uri, prompt="login", response_mode="form_post")
     captured: dict = {}
 
     class Handler(BaseHTTPRequestHandler):
         def _finish(self, params: dict) -> None:
             captured.update(params)
-            body = ("<html><body><h2>Outlook connected. You can close this window and return to "
-                    "the terminal.</h2></body></html>" if "code" in params else
-                    "<html><body><h2>Authorization failed - see the terminal.</h2></body></html>")
+            body = (
+                "<html><body><h2>Outlook connected. You can close this window and return to "
+                "the terminal.</h2></body></html>"
+                if "code" in params
+                else "<html><body><h2>Authorization failed - see the terminal.</h2></body></html>"
+            )
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
             self.wfile.write(body.encode())
 
-        def do_GET(self):  # noqa: N802
+        def do_GET(self):
             self._finish({k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()})
 
-        def do_POST(self):  # noqa: N802
+        def do_POST(self):
             raw = self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode()
             self._finish({k: v[0] for k, v in parse_qs(raw).items()})
 
@@ -201,8 +202,11 @@ def _silent_check(serialized_cache: str, args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--client-id", default=DEFAULT_CLIENT_ID)
-    parser.add_argument("--authority", default=DEFAULT_AUTHORITY,
-                        help="Use .../consumers to force a personal account, or a tenant ID for Microsoft 365.")
+    parser.add_argument(
+        "--authority",
+        default=DEFAULT_AUTHORITY,
+        help="Use .../consumers to force a personal account, or a tenant ID for Microsoft 365.",
+    )
     parser.add_argument("--storage-account", default=DEFAULT_STORAGE_ACCOUNT)
     parser.add_argument("--container", default=DEFAULT_CONTAINER)
     parser.add_argument("--blob", default=DEFAULT_BLOB)
@@ -232,9 +236,11 @@ def main() -> None:
     result = _acquire_token_fresh_login(app)
     if "access_token" not in result:
         print(json.dumps({k: result.get(k) for k in ("error", "error_description", "correlation_id")}, indent=2))
-        _fail("Interactive authorization failed (details above). A bare `server_error` from a personal "
-              "Microsoft account means a stale browser session; make sure the private window was used and "
-              "that you typed the password (fresh login).")
+        _fail(
+            "Interactive authorization failed (details above). A bare `server_error` from a personal "
+            "Microsoft account means a stale browser session; make sure the private window was used and "
+            "that you typed the password (fresh login)."
+        )
 
     print("Authorization succeeded. Checking Microsoft Graph access:")
     try:

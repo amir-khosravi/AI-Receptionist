@@ -17,18 +17,22 @@ DECLINE_PATTERNS = re.compile(
     r"\b(no|nope|can'?t|cannot|can not|unable|not available|unavailable|busy|decline|pass|not today|sorry)\b",
     re.IGNORECASE,
 )
-ACCEPT_PATTERNS = re.compile(r"\b(yes|yep|yeah|y|ok|okay|sure|confirm|confirmed|accept|available|can do|i can|works|fine|good)\b", re.IGNORECASE)
+ACCEPT_PATTERNS = re.compile(
+    r"\b(yes|yep|yeah|y|ok|okay|sure|confirm|confirmed|accept|available|can do|i can|works|fine|good)\b", re.IGNORECASE
+)
 TIME_PATTERN = re.compile(
     r"\b(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ampm>am|pm|a\.m\.|p\.m\.)?\b(?!\s*(?:min|minutes|hours?|hrs?))",
     re.IGNORECASE,
 )
-AFTER_PATTERN = re.compile(r"\b(after|from|at|by|around)\s+(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ampm>am|pm)?", re.IGNORECASE)
+AFTER_PATTERN = re.compile(
+    r"\b(after|from|at|by|around)\s+(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ampm>am|pm)?", re.IGNORECASE
+)
 CODE_PATTERN = re.compile(r"\b(?:R-)?([A-HJ-NP-Z2-9]{4})\b")
 
 
 @dataclass
 class ReplyInterpretation:
-    intent: str                      # accept | decline | propose | opt_out | unknown
+    intent: str  # accept | decline | propose | opt_out | unknown
     proposed_start: datetime | None  # Toronto-aware
     reply_code: str | None
     note: str
@@ -48,8 +52,9 @@ def _to_time(h: int, m: int, ampm: str | None, default_pm_from: int = 1) -> time
     return None
 
 
-def interpret_reply(body: str, service_day: date, window_start: datetime | None = None,
-                    window_end: datetime | None = None) -> ReplyInterpretation:
+def interpret_reply(
+    body: str, service_day: date, window_start: datetime | None = None, window_end: datetime | None = None
+) -> ReplyInterpretation:
     text = (body or "").strip()
     lowered = text.lower()
     code_match = CODE_PATTERN.search(text.upper())

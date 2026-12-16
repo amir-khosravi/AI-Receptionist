@@ -13,6 +13,7 @@ No provider credential is ever logged. Phone numbers are redacted in logs.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -31,7 +32,7 @@ class SmsSendResult:
     ok: bool
     provider: str
     provider_message_id: str | None
-    status: str          # queued | sent | failed | mock_sent
+    status: str  # queued | sent | failed | mock_sent
     error: str | None = None
 
 
@@ -63,7 +64,8 @@ def public_url(path: str, request_url: str | None = None) -> str:
     signature checks are done against PUBLIC_BASE_URL (or WEBSITE_HOSTNAME).
     """
     base = os.environ.get("PUBLIC_BASE_URL") or (
-        f"https://{os.environ['WEBSITE_HOSTNAME']}" if os.environ.get("WEBSITE_HOSTNAME") else None)
+        f"https://{os.environ['WEBSITE_HOSTNAME']}" if os.environ.get("WEBSITE_HOSTNAME") else None
+    )
     if base:
         return base.rstrip("/") + path
     return request_url or path
@@ -73,7 +75,7 @@ def _url_variants(url: str) -> list[str]:
     """Twilio may sign with or without the default port; accept both."""
     variants = {url}
     if url.startswith("https://"):
-        host_and_rest = url[len("https://"):]
+        host_and_rest = url[len("https://") :]
         host, _, rest = host_and_rest.partition("/")
         if ":" not in host:
             variants.add(f"https://{host}:443/{rest}")
@@ -86,25 +88,30 @@ def _url_variants(url: str) -> list[str]:
 # Mock provider
 # --------------------------------------------------------------------------- #
 
+
 class MockSmsProvider:
     name = "mock"
 
     def __init__(self, webhook_secret: str | None = None, fail_numbers: set[str] | None = None):
         self.webhook_secret = webhook_secret or os.environ.get("SMS_WEBHOOK_SECRET", "")
-        self.fail_numbers = fail_numbers or set(
-            n for n in os.environ.get("SMS_MOCK_FAIL_NUMBERS", "").split(",") if n
-        )
+        self.fail_numbers = fail_numbers or set(n for n in os.environ.get("SMS_MOCK_FAIL_NUMBERS", "").split(",") if n)
         self.sent: list[dict] = []
 
     def send(self, to_phone, body, reference):
         if to_phone in self.fail_numbers:
-            logger.warning("SMS_SEND_FAILED provider=mock to=%s reference=%s reason=simulated",
-                           redact_phone(to_phone), reference)
+            logger.warning(
+                "SMS_SEND_FAILED provider=mock to=%s reference=%s reason=simulated", redact_phone(to_phone), reference
+            )
             return SmsSendResult(False, self.name, None, "failed", "simulated_failure")
         message_id = new_id("mock")
         self.sent.append({"to": to_phone, "body": body, "reference": reference, "id": message_id})
-        logger.info("SMS_SENT provider=mock to=%s reference=%s provider_message_id=%s chars=%d",
-                    redact_phone(to_phone), reference, mask_id(message_id), len(body))
+        logger.info(
+            "SMS_SENT provider=mock to=%s reference=%s provider_message_id=%s chars=%d",
+            redact_phone(to_phone),
+            reference,
+            mask_id(message_id),
+            len(body),
+        )
         return SmsSendResult(True, self.name, message_id, "mock_sent")
 
     @staticmethod
@@ -119,25 +126,29 @@ class MockSmsProvider:
         from_phone = normalize_phone(payload.get("from"))
         if not from_phone:
             raise ValueError("from is required")
-        return [InboundSms(
-            provider=self.name,
-            provider_message_id=str(payload.get("message_id") or new_id("mockin")),
-            from_phone=from_phone,
-            to_phone=normalize_phone(payload.get("to")),
-            body=str(payload.get("body") or ""),
-            received_at=iso_utc(),
-        )]
+        return [
+            InboundSms(
+                provider=self.name,
+                provider_message_id=str(payload.get("message_id") or new_id("mockin")),
+                from_phone=from_phone,
+                to_phone=normalize_phone(payload.get("to")),
+                body=str(payload.get("body") or ""),
+                received_at=iso_utc(),
+            )
+        ]
 
 
 # --------------------------------------------------------------------------- #
 # Twilio
 # --------------------------------------------------------------------------- #
 
+
 class TwilioSmsProvider:
     name = "twilio"
 
     def __init__(self, account_sid=None, auth_token=None, from_number=None, session=None):
         import requests
+
         self.account_sid = account_sid or os.environ.get("TWILIO_ACCOUNT_SID", "")
         self.auth_token = auth_token or os.environ.get("TWILIO_AUTH_TOKEN", "")
         self.from_number = from_number or os.environ.get("TWILIO_FROM_NUMBER", "")
@@ -152,7 +163,9 @@ class TwilioSmsProvider:
             # Twilio *trial* accounts reject custom bodies (error 572006): only a
             # predefined template name may be sent, from the console's trial number.
             # Opt-in for connectivity tests only; never set in production.
-            logger.warning("SMS_TRIAL_TEMPLATE_MODE template=%s reference=%s (dispatch text NOT sent)", trial_template, reference)
+            logger.warning(
+                "SMS_TRIAL_TEMPLATE_MODE template=%s reference=%s (dispatch text NOT sent)", trial_template, reference
+            )
             data = {"To": to_phone, "From": self.from_number, "Body": trial_template}
         status_url = public_url("/api/sms/status")
         if status_url.startswith("https://"):
@@ -165,20 +178,29 @@ class TwilioSmsProvider:
         )
         if response.status_code >= 300:
             code = None
-            try:
+            with contextlib.suppress(ValueError):
                 code = response.json().get("code")
-            except ValueError:
-                pass
-            logger.error("SMS_SEND_FAILED provider=twilio to=%s reference=%s http=%s code=%s",
-                         redact_phone(to_phone), reference, response.status_code, code)
+            logger.error(
+                "SMS_SEND_FAILED provider=twilio to=%s reference=%s http=%s code=%s",
+                redact_phone(to_phone),
+                reference,
+                response.status_code,
+                code,
+            )
             return SmsSendResult(False, self.name, None, "failed", f"twilio_{response.status_code}_{code}")
         data = response.json()
-        logger.info("SMS_SENT provider=twilio to=%s reference=%s provider_message_id=%s status=%s",
-                    redact_phone(to_phone), reference, mask_id(data.get("sid")), data.get("status"))
+        logger.info(
+            "SMS_SENT provider=twilio to=%s reference=%s provider_message_id=%s status=%s",
+            redact_phone(to_phone),
+            reference,
+            mask_id(data.get("sid")),
+            data.get("status"),
+        )
         return SmsSendResult(True, self.name, data.get("sid"), data.get("status", "queued"))
 
     def _verified_params(self, headers, raw_body, url) -> dict:
         from urllib.parse import parse_qs
+
         signature = headers.get("x-twilio-signature") or headers.get("X-Twilio-Signature") or ""
         params = {k: v[0] for k, v in parse_qs(raw_body.decode("utf-8"), keep_blank_values=True).items()}
         candidates = _url_variants(url)
@@ -193,25 +215,45 @@ class TwilioSmsProvider:
     def parse_status(self, headers, raw_body, url) -> tuple[str, str, str | None]:
         """Delivery receipt -> (message sid, status, error code)."""
         params = self._verified_params(headers, raw_body, url)
-        return params.get("MessageSid") or params.get("SmsSid") or "", params.get("MessageStatus", ""), params.get("ErrorCode")
+        return (
+            params.get("MessageSid") or params.get("SmsSid") or "",
+            params.get("MessageStatus", ""),
+            params.get("ErrorCode"),
+        )
 
     def fetch_status(self, message_sid: str) -> dict:
         """Poll Twilio for a message's current status (no body/number printed)."""
         response = self.session.get(
             f"https://api.twilio.com/2010-04-01/Accounts/{self.account_sid}/Messages/{message_sid}.json",
-            auth=(self.account_sid, self.auth_token), timeout=30)
+            auth=(self.account_sid, self.auth_token),
+            timeout=30,
+        )
         response.raise_for_status()
         data = response.json()
-        return {"status": data.get("status"), "error_code": data.get("error_code"), "error_message": data.get("error_message"),
-                "date_sent": data.get("date_sent"), "num_segments": data.get("num_segments"), "price": data.get("price")}
+        return {
+            "status": data.get("status"),
+            "error_code": data.get("error_code"),
+            "error_message": data.get("error_message"),
+            "date_sent": data.get("date_sent"),
+            "num_segments": data.get("num_segments"),
+            "price": data.get("price"),
+        }
 
     def parse_inbound(self, headers, raw_body, url, query):
         params = self._verified_params(headers, raw_body, url)
         from_phone = normalize_phone(params.get("From"))
         if not from_phone:
             raise ValueError("From is required")
-        return [InboundSms(self.name, params.get("MessageSid") or new_id("twin"), from_phone,
-                           normalize_phone(params.get("To")), params.get("Body", ""), iso_utc())]
+        return [
+            InboundSms(
+                self.name,
+                params.get("MessageSid") or new_id("twin"),
+                from_phone,
+                normalize_phone(params.get("To")),
+                params.get("Body", ""),
+                iso_utc(),
+            )
+        ]
 
     @staticmethod
     def compute_signature(auth_token: str, url: str, params: dict) -> str:
@@ -223,6 +265,7 @@ class TwilioSmsProvider:
 # --------------------------------------------------------------------------- #
 # Azure Communication Services
 # --------------------------------------------------------------------------- #
+
 
 class AcsSmsProvider:
     name = "acs"
@@ -237,19 +280,39 @@ class AcsSmsProvider:
     def _client(self):
         from azure.communication.sms import SmsClient  # optional dependency
         from azure.identity import DefaultAzureCredential
-        return SmsClient(self.endpoint, DefaultAzureCredential(
-            managed_identity_client_id=os.environ.get("AzureWebJobsStorage__clientId")))
+
+        return SmsClient(
+            self.endpoint,
+            DefaultAzureCredential(managed_identity_client_id=os.environ.get("AzureWebJobsStorage__clientId")),
+        )
 
     def send(self, to_phone, body, reference):
         try:
-            result = self._client().send(from_=self.from_number, to=[to_phone], message=body, enable_delivery_report=True, tag=reference)[0]
-        except Exception as exc:  # noqa: BLE001
-            logger.error("SMS_SEND_FAILED provider=acs to=%s reference=%s error=%s", redact_phone(to_phone), reference, type(exc).__name__)
+            result = self._client().send(
+                from_=self.from_number, to=[to_phone], message=body, enable_delivery_report=True, tag=reference
+            )[0]
+        except Exception as exc:
+            logger.error(
+                "SMS_SEND_FAILED provider=acs to=%s reference=%s error=%s",
+                redact_phone(to_phone),
+                reference,
+                type(exc).__name__,
+            )
             return SmsSendResult(False, self.name, None, "failed", type(exc).__name__)
         if not result.successful:
-            logger.error("SMS_SEND_FAILED provider=acs to=%s reference=%s http=%s", redact_phone(to_phone), reference, result.http_status_code)
+            logger.error(
+                "SMS_SEND_FAILED provider=acs to=%s reference=%s http=%s",
+                redact_phone(to_phone),
+                reference,
+                result.http_status_code,
+            )
             return SmsSendResult(False, self.name, result.message_id, "failed", f"acs_{result.http_status_code}")
-        logger.info("SMS_SENT provider=acs to=%s reference=%s provider_message_id=%s", redact_phone(to_phone), reference, mask_id(result.message_id))
+        logger.info(
+            "SMS_SENT provider=acs to=%s reference=%s provider_message_id=%s",
+            redact_phone(to_phone),
+            reference,
+            mask_id(result.message_id),
+        )
         return SmsSendResult(True, self.name, result.message_id, "sent")
 
     def parse_inbound(self, headers, raw_body, url, query):
@@ -265,8 +328,16 @@ class AcsSmsProvider:
             from_phone = normalize_phone(data.get("from"))
             if not from_phone:
                 continue
-            out.append(InboundSms(self.name, data.get("messageId") or event.get("id"), from_phone,
-                                  normalize_phone(data.get("to")), data.get("message", ""), iso_utc()))
+            out.append(
+                InboundSms(
+                    self.name,
+                    data.get("messageId") or event.get("id"),
+                    from_phone,
+                    normalize_phone(data.get("to")),
+                    data.get("message", ""),
+                    iso_utc(),
+                )
+            )
         return out
 
 

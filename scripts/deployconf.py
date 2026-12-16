@@ -46,8 +46,10 @@ _load_env_file()
 def get(key: str, default: str | None = None, required: bool = True) -> str:
     value = os.environ.get(key, default)
     if required and not value:
-        sys.exit(f"Missing {key} ({KEYS.get(key, '')}). Set it in the environment or in {ENV_FILE.name} "
-                 f"(see deploy.env.example).")
+        sys.exit(
+            f"Missing {key} ({KEYS.get(key, '')}). Set it in the environment or in {ENV_FILE.name} "
+            f"(see deploy.env.example)."
+        )
     return value or ""
 
 
@@ -63,8 +65,11 @@ AGENT_NAME = get("FOUNDRY_AGENT_NAME", "Plumbing-Service-Coordinator", required=
 
 BASE = f"https://{APP}.azurewebsites.net" if APP else ""
 MCP_URL = f"{BASE}/runtime/webhooks/mcp" if APP else ""
-PROJECT_ENDPOINT = (f"https://{FOUNDRY_ACCOUNT}.services.ai.azure.com/api/projects/{FOUNDRY_PROJECT}"
-                    if FOUNDRY_ACCOUNT and FOUNDRY_PROJECT else "")
+PROJECT_ENDPOINT = (
+    f"https://{FOUNDRY_ACCOUNT}.services.ai.azure.com/api/projects/{FOUNDRY_PROJECT}"
+    if FOUNDRY_ACCOUNT and FOUNDRY_PROJECT
+    else ""
+)
 TABLE_ENDPOINT = f"https://{STORAGE}.table.core.windows.net" if STORAGE else ""
 BLOB_ENDPOINT = f"https://{STORAGE}.blob.core.windows.net/" if STORAGE else ""
 
