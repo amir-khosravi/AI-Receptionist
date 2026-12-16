@@ -4,8 +4,8 @@ lookup, which is injected as a callable."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, time
-from typing import Callable
 
 from .util import TORONTO_TZ, postal_fsa
 
@@ -41,7 +41,9 @@ def schedule_windows(technician: dict, day: datetime) -> list[tuple[datetime, da
     return windows
 
 
-def scheduled_overlap(technician: dict, window_start: datetime, window_end: datetime) -> tuple[datetime, datetime] | None:
+def scheduled_overlap(
+    technician: dict, window_start: datetime, window_end: datetime
+) -> tuple[datetime, datetime] | None:
     """Intersection of the technician's weekly schedule with the requested window."""
     for start, end in schedule_windows(technician, window_start):
         lo, hi = max(start, window_start), min(end, window_end)
@@ -102,16 +104,23 @@ def rank_candidates(
             continue
         load = pending_load(tid)
         primary = (tech.get("skills") or [None])[0] == skill
-        eligible.append({
-            "technician_id": tid,
-            "name": tech.get("name"),
-            "outlook_status": status,
-            "pending_load": load,
-            "window_start": overlap[0].isoformat(),
-            "window_end": overlap[1].isoformat(),
-            "primary_skill": primary,
-            "_sort": (0 if status == "WORKING" else 1, 0 if primary else 1, load, -(overlap[1] - overlap[0]).total_seconds()),
-        })
+        eligible.append(
+            {
+                "technician_id": tid,
+                "name": tech.get("name"),
+                "outlook_status": status,
+                "pending_load": load,
+                "window_start": overlap[0].isoformat(),
+                "window_end": overlap[1].isoformat(),
+                "primary_skill": primary,
+                "_sort": (
+                    0 if status == "WORKING" else 1,
+                    0 if primary else 1,
+                    load,
+                    -(overlap[1] - overlap[0]).total_seconds(),
+                ),
+            }
+        )
     eligible.sort(key=lambda c: c["_sort"])
     for c in eligible:
         c.pop("_sort", None)

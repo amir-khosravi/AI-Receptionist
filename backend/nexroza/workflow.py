@@ -9,6 +9,7 @@ ids never leave this module's return values.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -22,8 +23,23 @@ from .replies import default_duration, interpret_reply
 from .seed import ensure_seeded
 from .sms import InboundSms, SmsProvider
 from .store import ConcurrencyConflict, Store, claim_idempotency, record_event
-from .util import (TORONTO_TZ, iso_utc, mask_id, new_id, new_reply_code, new_tracking_token, normalize_phone,
-                   now_utc, parse_iso, phone_last4, postal_fsa, redact_phone, sha256, to_toronto, toronto_local)
+from .util import (
+    TORONTO_TZ,
+    iso_utc,
+    mask_id,
+    new_id,
+    new_reply_code,
+    new_tracking_token,
+    normalize_phone,
+    now_utc,
+    parse_iso,
+    phone_last4,
+    postal_fsa,
+    redact_phone,
+    sha256,
+    to_toronto,
+    toronto_local,
+)
 
 logger = logging.getLogger("nexroza.workflow")
 
@@ -48,8 +64,9 @@ class Queue:
 
 
 def azure_queue_sender():
-    from azure.storage.queue import BinaryBase64EncodePolicy, QueueServiceClient
     from azure.identity import DefaultAzureCredential
+    from azure.storage.queue import BinaryBase64EncodePolicy, QueueServiceClient
+
     uri = os.environ.get("AzureWebJobsStorage__queueServiceUri")
     if uri:
         credential = DefaultAzureCredential(
@@ -65,10 +82,8 @@ def azure_queue_sender():
         client = clients.get(queue_name)
         if client is None:
             client = service.get_queue_client(queue_name, message_encode_policy=BinaryBase64EncodePolicy())
-            try:
+            with contextlib.suppress(Exception):
                 client.create_queue()
-            except Exception:  # noqa: BLE001 - already exists
-                pass
             clients[queue_name] = client
         client.send_message(text.encode("utf-8"))
 
@@ -78,6 +93,7 @@ def azure_queue_sender():
 # --------------------------------------------------------------------------- #
 # Validation helpers
 # --------------------------------------------------------------------------- #
+
 
 def _q(value: str) -> str:
     """Escape a value for an OData string literal."""
@@ -127,9 +143,9 @@ def _local_speech(value: datetime | str | None) -> str | None:
 # Workflow
 # --------------------------------------------------------------------------- #
 
+
 class Workflow:
-    def __init__(self, store: Store, graph: GraphClient | None, sms: SmsProvider, queue: Queue,
-                 clock=None):
+    def __init__(self, store: Store, graph: GraphClient | None, sms: SmsProvider, queue: Queue, clock=None):
         self.store = store
         self.graph = graph
         self.sms = sms
@@ -160,23 +176,36 @@ class Workflow:
         token = (tracking_token or "").strip().upper()
         if not re.fullmatch(r"NX-[A-Z0-9]{8,16}", token):
             raise m.WorkflowError("not_found", "No request matches that reference.", 404)
-        rows = self.store.query("ServiceRequests", f"PartitionKey eq 'request' and tracking_hash eq '{sha256(token)}'", limit=1)
+        rows = self.store.query(
+            "ServiceRequests", f"PartitionKey eq 'request' and tracking_hash eq '{sha256(token)}'", limit=1
+        )
         if not rows:
             raise m.WorkflowError("not_found", "No request matches that reference.", 404)
         entity = rows[0]
         # second factor: the callback phone (full number or last 4 digits)
         supplied = (phone or "").strip()
         if not supplied:
-            raise m.WorkflowError("verification_required", "Please provide the callback phone number used for the request.", 401)
+            raise m.WorkflowError(
+                "verification_required", "Please provide the callback phone number used for the request.", 401
+            )
         ok = normalize_phone(supplied) == entity.get("customer_phone") or (
-            re.fullmatch(r"\d{4}", supplied) and supplied == phone_last4(entity.get("customer_phone")))
+            re.fullmatch(r"\d{4}", supplied) and supplied == phone_last4(entity.get("customer_phone"))
+        )
         if not ok:
             logger.warning("REQUEST_LOOKUP_DENIED reference=%s", token[:6] + "…")
             raise m.WorkflowError("not_found", "No request matches that reference.", 404)
         return entity
 
-    def _transition(self, entity: dict, target: str, kind: str, detail: dict | None = None,
-                    actor: str = "system", etag: str | None = None, **fields) -> dict:
+    def _transition(
+        self,
+        entity: dict,
+        target: str,
+        kind: str,
+        detail: dict | None = None,
+        actor: str = "system",
+        etag: str | None = None,
+        **fields,
+    ) -> dict:
         current = entity["status"]
         m.assert_transition(current, target)
         updated = dict(entity)
@@ -192,11 +221,22 @@ class Workflow:
         return parse_iso(entity["window_start"]), parse_iso(entity["window_end"])
 
     # -- 1. create --------------------------------------------------------------
-    def create_service_request(self, *, customer_name: str, callback_phone: str, address: str,
-                               postal_code: str | None, service_type: str, issue: str,
-                               preferred_date: str, preferred_time_from: str | None = None,
-                               preferred_time_to: str | None = None, sms_consent: bool = False,
-                               is_emergency: bool = False, idempotency_key: str | None = None) -> dict:
+    def create_service_request(
+        self,
+        *,
+        customer_name: str,
+        callback_phone: str,
+        address: str,
+        postal_code: str | None,
+        service_type: str,
+        issue: str,
+        preferred_date: str,
+        preferred_time_from: str | None = None,
+        preferred_time_to: str | None = None,
+        sms_consent: bool = False,
+        is_emergency: bool = False,
+        idempotency_key: str | None = None,
+    ) -> dict:
         _require(customer_name, "missing_name", "Customer name is required.")
         phone = normalize_phone(callback_phone)
         if not phone:
@@ -216,14 +256,17 @@ class Workflow:
         fsa = postal_fsa(postal_code) or postal_fsa(address)
 
         if idempotency_key and not claim_idempotency(self.store, idempotency_key, "create_service_request"):
-            rows = self.store.query("ServiceRequests", f"PartitionKey eq 'request' and idempotency_key eq '{_q(idempotency_key)}'", limit=1)
+            rows = self.store.query(
+                "ServiceRequests", f"PartitionKey eq 'request' and idempotency_key eq '{_q(idempotency_key)}'", limit=1
+            )
             if rows:
                 return self.public_view(rows[0], include_token=False) | {"duplicate": True}
 
         request_id = new_id("req")
         token = new_tracking_token()
         entity = {
-            "PartitionKey": "request", "RowKey": request_id,
+            "PartitionKey": "request",
+            "RowKey": request_id,
             "status": m.NEW,
             "tracking_hash": sha256(token),
             "reply_code": new_reply_code(),
@@ -242,15 +285,24 @@ class Workflow:
             "candidates": [],
             "tried_technicians": "",
             "assigned_technician_id": "",
-            "proposed_start": "", "proposed_end": "",
+            "proposed_start": "",
+            "proposed_end": "",
             "expires_at": "",
             "confirm_lock": "",
-            "created_at": iso_utc(self.clock()), "updated_at": iso_utc(self.clock()),
+            "created_at": iso_utc(self.clock()),
+            "updated_at": iso_utc(self.clock()),
         }
         saved = self.store.insert("ServiceRequests", entity)
-        record_event(self.store, request_id, "created", None, m.NEW, {"service_type": service_type, "fsa": fsa or ""}, "agent")
-        logger.info("SERVICE_REQUEST_CREATED request=%s service=%s fsa=%s emergency=%s",
-                    request_id[-8:], service_type, fsa or "?", bool(is_emergency))
+        record_event(
+            self.store, request_id, "created", None, m.NEW, {"service_type": service_type, "fsa": fsa or ""}, "agent"
+        )
+        logger.info(
+            "SERVICE_REQUEST_CREATED request=%s service=%s fsa=%s emergency=%s",
+            request_id[-8:],
+            service_type,
+            fsa or "?",
+            bool(is_emergency),
+        )
         view = self.public_view(saved, include_token=False)
         view["tracking_reference"] = token
         return view
@@ -272,8 +324,10 @@ class Workflow:
         return cache[key][0]
 
     def _pending_load(self, technician_id: str) -> int:
-        rows = self.store.query("ServiceRequests",
-                                f"PartitionKey eq 'request' and assigned_technician_id eq '{technician_id}' and status eq '{m.AWAITING_TECHNICIAN}'")
+        rows = self.store.query(
+            "ServiceRequests",
+            f"PartitionKey eq 'request' and assigned_technician_id eq '{technician_id}' and status eq '{m.AWAITING_TECHNICIAN}'",
+        )
         return len(rows)
 
     def find_matching_technicians(self, tracking_token: str, phone: str, correlation_id: str) -> dict:
@@ -285,29 +339,50 @@ class Workflow:
         cache: dict = {}
         tried = set(filter(None, entity.get("tried_technicians", "").split(",")))
         eligible, rejected = rank_candidates(
-            self.technicians(), entity["service_type"], entity.get("postal_fsa") or entity.get("address"),
-            window_start, window_end,
+            self.technicians(),
+            entity["service_type"],
+            entity.get("postal_fsa") or entity.get("address"),
+            window_start,
+            window_end,
             outlook_status=lambda t: self._outlook_status_for(t, day, correlation_id, cache),
             pending_load=self._pending_load,
             emergency=bool(entity.get("is_emergency")),
             exclude_ids=tried,
         )
-        entity = self._transition(entity, m.MATCHING, "matched",
-                                  {"eligible": [c["technician_id"] for c in eligible], "rejected": rejected},
-                                  "agent", candidates=eligible)
+        entity = self._transition(
+            entity,
+            m.MATCHING,
+            "matched",
+            {"eligible": [c["technician_id"] for c in eligible], "rejected": rejected},
+            "agent",
+            candidates=eligible,
+        )
         return {
             "tracking_reference": tracking_token.upper(),
             "status": entity["status"],
-            "candidates": [{"technician": c["name"], "outlook_status": c["outlook_status"],
-                            "available_from": _local_str(c["window_start"]), "available_until": _local_str(c["window_end"])}
-                           for c in eligible],
+            "candidates": [
+                {
+                    "technician": c["name"],
+                    "outlook_status": c["outlook_status"],
+                    "available_from": _local_str(c["window_start"]),
+                    "available_until": _local_str(c["window_end"]),
+                }
+                for c in eligible
+            ],
             "no_match_reasons": sorted({r["reason"] for r in rejected}) if not eligible else [],
         }
 
     # -- 3. availability (no request needed) -----------------------------------------
-    def check_availability(self, service_type: str, date_text: str, postal_code: str | None,
-                           time_from: str | None, time_to: str | None, correlation_id: str,
-                           emergency: bool = False) -> dict:
+    def check_availability(
+        self,
+        service_type: str,
+        date_text: str,
+        postal_code: str | None,
+        time_from: str | None,
+        time_to: str | None,
+        correlation_id: str,
+        emergency: bool = False,
+    ) -> dict:
         if service_type not in m.SERVICE_TYPES:
             raise m.WorkflowError("invalid_service_type", f"service_type must be one of {sorted(m.SERVICE_TYPES)}.")
         day = _parse_date(date_text)
@@ -317,32 +392,50 @@ class Workflow:
         cache: dict = {}
         results = []
         for tech in self.technicians():
-            item = {"technician": tech.get("name"), "skill_match": service_type in (tech.get("skills") or []),
-                    "area_match": True, "scheduled": None, "outlook_status": None, "available": False}
+            item = {
+                "technician": tech.get("name"),
+                "skill_match": service_type in (tech.get("skills") or []),
+                "area_match": True,
+                "scheduled": None,
+                "outlook_status": None,
+                "available": False,
+            }
             if not tech.get("active", True):
                 item["reason"] = "inactive"
                 results.append(item)
                 continue
             if postal_code:
                 from .matching import covers_area
+
                 item["area_match"] = covers_area(tech, postal_code)
             overlap = scheduled_overlap(tech, window_start, window_end)
             item["scheduled"] = {"from": _local_str(overlap[0]), "to": _local_str(overlap[1])} if overlap else None
             status = self._outlook_status_for(tech, day, correlation_id, cache)
             item["outlook_status"] = status
-            item["available"] = bool(item["skill_match"] and item["area_match"] and overlap
-                                     and (status == "WORKING" or (status == "ON_CALL" and emergency)))
+            item["available"] = bool(
+                item["skill_match"]
+                and item["area_match"]
+                and overlap
+                and (status == "WORKING" or (status == "ON_CALL" and emergency))
+            )
             if status == "ON_CALL":
                 item["emergency_only"] = True
             results.append(item)
-        return {"date": day.isoformat(), "timezone": "America/Toronto", "service_type": service_type,
-                "window": {"from": _local_str(window_start), "to": _local_str(window_end)}, "technicians": results}
+        return {
+            "date": day.isoformat(),
+            "timezone": "America/Toronto",
+            "service_type": service_type,
+            "window": {"from": _local_str(window_start), "to": _local_str(window_end)},
+            "technicians": results,
+        }
 
     # -- 4. send SMS (async) ----------------------------------------------------------
     def send_technician_request(self, tracking_token: str, phone: str, technician_name: str | None = None) -> dict:
         entity = self._request_by_token(tracking_token, phone)
         if entity["status"] not in (m.MATCHING, m.TECHNICIAN_DECLINED, m.EXPIRED):
-            raise m.WorkflowError("invalid_state", "Run find_matching_technicians first, or the request is already in progress.", 409)
+            raise m.WorkflowError(
+                "invalid_state", "Run find_matching_technicians first, or the request is already in progress.", 409
+            )
         return self._dispatch_next(entity, technician_name, actor="agent")
 
     def _dispatch_next(self, entity: dict, technician_name: str | None = None, actor: str = "system") -> dict:
@@ -352,7 +445,11 @@ class Workflow:
             candidates = [c for c in candidates if (c.get("name") or "").lower() == technician_name.lower()] or []
         if not candidates or len(tried) >= MAX_TECHNICIAN_ATTEMPTS:
             failed = self._transition(entity, m.FAILED, "no_technician_available", {"tried": tried}, actor)
-            logger.warning("SERVICE_REQUEST_FAILED request=%s reason=no_eligible_technician tried=%d", entity["RowKey"][-8:], len(tried))
+            logger.warning(
+                "SERVICE_REQUEST_FAILED request=%s reason=no_eligible_technician tried=%d",
+                entity["RowKey"][-8:],
+                len(tried),
+            )
             return self.public_view(failed, include_token=False)
         chosen = candidates[0]
         tech = self.technician(chosen["technician_id"])
@@ -360,17 +457,33 @@ class Workflow:
             raise m.WorkflowError("technician_unreachable", "Technician has no SMS number on file.", 500)
         attempt_id = new_id("sms")
         expires_at = self.clock() + timedelta(minutes=REPLY_TIMEOUT_MINUTES)
-        self.store.insert("SmsMessages", {
-            "PartitionKey": entity["RowKey"], "RowKey": attempt_id, "direction": "outbound",
-            "technician_id": tech["RowKey"], "to_redacted": redact_phone(tech["phone"]),
-            "status": "queued", "provider": "", "provider_message_id": "", "error": "",
-            "created_at": iso_utc(self.clock()), "updated_at": iso_utc(self.clock()),
-        })
+        self.store.insert(
+            "SmsMessages",
+            {
+                "PartitionKey": entity["RowKey"],
+                "RowKey": attempt_id,
+                "direction": "outbound",
+                "technician_id": tech["RowKey"],
+                "to_redacted": redact_phone(tech["phone"]),
+                "status": "queued",
+                "provider": "",
+                "provider_message_id": "",
+                "error": "",
+                "created_at": iso_utc(self.clock()),
+                "updated_at": iso_utc(self.clock()),
+            },
+        )
         updated = self._transition(
-            entity, m.AWAITING_TECHNICIAN, "sms_queued", {"technician_id": tech["RowKey"], "attempt_id": attempt_id}, actor,
+            entity,
+            m.AWAITING_TECHNICIAN,
+            "sms_queued",
+            {"technician_id": tech["RowKey"], "attempt_id": attempt_id},
+            actor,
             assigned_technician_id=tech["RowKey"],
-            tried_technicians=",".join(tried + [tech["RowKey"]]),
-            expires_at=iso_utc(expires_at), proposed_start="", proposed_end="",
+            tried_technicians=",".join([*tried, tech["RowKey"]]),
+            expires_at=iso_utc(expires_at),
+            proposed_start="",
+            proposed_end="",
         )
         self.queue.send(OUTBOUND_QUEUE, {"request_id": entity["RowKey"], "attempt_id": attempt_id})
         view = self.public_view(updated, include_token=False)
@@ -381,10 +494,12 @@ class Workflow:
     def sms_body(self, entity: dict, tech: dict) -> str:
         start, end = self._window(entity)
         area = entity.get("postal_fsa") or "Toronto area"
-        return (f"Nexroza job {entity['reply_code']}: {m.SERVICE_TYPES[entity['service_type']]} in {area} "
-                f"on {to_toronto(start).strftime('%a %b %d')} between {to_toronto(start).strftime('%I:%M %p').lstrip('0')} "
-                f"and {to_toronto(end).strftime('%I:%M %p').lstrip('0')}. "
-                f"Reply YES, a time (e.g. 5:30 PM), or NO. Reply STOP to opt out.")
+        return (
+            f"Nexroza job {entity['reply_code']}: {m.SERVICE_TYPES[entity['service_type']]} in {area} "
+            f"on {to_toronto(start).strftime('%a %b %d')} between {to_toronto(start).strftime('%I:%M %p').lstrip('0')} "
+            f"and {to_toronto(end).strftime('%I:%M %p').lstrip('0')}. "
+            f"Reply YES, a time (e.g. 5:30 PM), or NO. Reply STOP to opt out."
+        )
 
     def process_outbound(self, message: dict) -> dict:
         """Queue handler: actually send the SMS. Idempotent per attempt."""
@@ -402,14 +517,26 @@ class Workflow:
             return {"skipped": True, "status": "cancelled"}
         to_phone = os.environ.get("SMS_TEST_RECIPIENT_OVERRIDE") or tech["phone"]
         result = self.sms.send(to_phone, self.sms_body(entity, tech), entity["reply_code"])
-        attempt.update(status=result.status, provider=result.provider,
-                       provider_message_id=result.provider_message_id or "", error=result.error or "",
-                       updated_at=iso_utc(self.clock()))
+        attempt.update(
+            status=result.status,
+            provider=result.provider,
+            provider_message_id=result.provider_message_id or "",
+            error=result.error or "",
+            updated_at=iso_utc(self.clock()),
+        )
         self.store.update("SmsMessages", attempt)
-        record_event(self.store, request_id, "sms_sent" if result.ok else "sms_failed", entity["status"], entity["status"],
-                     {"attempt_id": attempt_id, "provider": result.provider, "status": result.status, "error": result.error})
+        record_event(
+            self.store,
+            request_id,
+            "sms_sent" if result.ok else "sms_failed",
+            entity["status"],
+            entity["status"],
+            {"attempt_id": attempt_id, "provider": result.provider, "status": result.status, "error": result.error},
+        )
         if not result.ok:
-            logger.error("SMS_DELIVERY_FAILURE request=%s technician=%s error=%s", request_id[-8:], tech["RowKey"], result.error)
+            logger.error(
+                "SMS_DELIVERY_FAILURE request=%s technician=%s error=%s", request_id[-8:], tech["RowKey"], result.error
+            )
             declined = self._transition(entity, m.TECHNICIAN_DECLINED, "sms_failed", {"technician_id": tech["RowKey"]})
             self._dispatch_next(declined)
         return {"sent": result.ok, "status": result.status}
@@ -431,7 +558,13 @@ class Workflow:
             self.store.update("Technicians", tech)
             logger.warning("SMS_OPT_OUT technician=%s", tech["RowKey"])
             for entity in self._awaiting_for(tech["RowKey"]):
-                declined = self._transition(entity, m.TECHNICIAN_DECLINED, "technician_opted_out", {"technician_id": tech["RowKey"]}, "technician")
+                declined = self._transition(
+                    entity,
+                    m.TECHNICIAN_DECLINED,
+                    "technician_opted_out",
+                    {"technician_id": tech["RowKey"]},
+                    "technician",
+                )
                 self._dispatch_next(declined)
             return {"opt_out": True}
 
@@ -446,8 +579,9 @@ class Workflow:
         self._store_inbound(entity["RowKey"], tech, inbound, interpretation.intent)
 
         if interpretation.intent == "decline":
-            declined = self._transition(entity, m.TECHNICIAN_DECLINED, "technician_declined",
-                                        {"technician_id": tech["RowKey"]}, "technician")
+            declined = self._transition(
+                entity, m.TECHNICIAN_DECLINED, "technician_declined", {"technician_id": tech["RowKey"]}, "technician"
+            )
             self._dispatch_next(declined)
             return {"request": entity["RowKey"], "intent": "decline"}
 
@@ -455,24 +589,39 @@ class Workflow:
             start = interpretation.proposed_start or window_start
             end = start + default_duration()
             proposal_id = new_id("prop")
-            self.store.insert("Proposals", {
-                "PartitionKey": entity["RowKey"], "RowKey": proposal_id, "technician_id": tech["RowKey"],
-                "proposed_start": start.isoformat(), "proposed_end": end.isoformat(),
-                "source_message_id": inbound.provider_message_id, "note": interpretation.note,
-                "created_at": iso_utc(self.clock()),
-            })
-            self._transition(entity, m.TECHNICIAN_PROPOSED_TIME, "technician_proposed",
-                             {"technician_id": tech["RowKey"], "proposal_id": proposal_id, "start": start.isoformat()},
-                             "technician", proposed_start=start.isoformat(), proposed_end=end.isoformat(),
-                             expires_at=iso_utc(self.clock() + timedelta(hours=BOOKING_HOLD_HOURS)))
+            self.store.insert(
+                "Proposals",
+                {
+                    "PartitionKey": entity["RowKey"],
+                    "RowKey": proposal_id,
+                    "technician_id": tech["RowKey"],
+                    "proposed_start": start.isoformat(),
+                    "proposed_end": end.isoformat(),
+                    "source_message_id": inbound.provider_message_id,
+                    "note": interpretation.note,
+                    "created_at": iso_utc(self.clock()),
+                },
+            )
+            self._transition(
+                entity,
+                m.TECHNICIAN_PROPOSED_TIME,
+                "technician_proposed",
+                {"technician_id": tech["RowKey"], "proposal_id": proposal_id, "start": start.isoformat()},
+                "technician",
+                proposed_start=start.isoformat(),
+                proposed_end=end.isoformat(),
+                expires_at=iso_utc(self.clock() + timedelta(hours=BOOKING_HOLD_HOURS)),
+            )
             return {"request": entity["RowKey"], "intent": interpretation.intent, "proposed_start": start.isoformat()}
 
         logger.info("SMS_INBOUND_UNINTERPRETED request=%s", entity["RowKey"][-8:])
         return {"request": entity["RowKey"], "intent": "unknown"}
 
     def _awaiting_for(self, technician_id: str) -> list[dict]:
-        rows = self.store.query("ServiceRequests",
-                                f"PartitionKey eq 'request' and assigned_technician_id eq '{technician_id}' and status eq '{m.AWAITING_TECHNICIAN}'")
+        rows = self.store.query(
+            "ServiceRequests",
+            f"PartitionKey eq 'request' and assigned_technician_id eq '{technician_id}' and status eq '{m.AWAITING_TECHNICIAN}'",
+        )
         return sorted(rows, key=lambda r: r.get("updated_at", ""), reverse=True)
 
     def _correlate(self, technician_id: str, reply_code: str | None) -> dict | None:
@@ -484,13 +633,23 @@ class Workflow:
         return awaiting[0] if awaiting else None
 
     def _store_inbound(self, request_id: str | None, tech: dict, inbound: InboundSms, intent: str) -> None:
-        self.store.insert("SmsMessages", {
-            "PartitionKey": request_id or "uncorrelated", "RowKey": new_id("in"), "direction": "inbound",
-            "technician_id": tech["RowKey"], "from_redacted": redact_phone(inbound.from_phone),
-            "provider": inbound.provider, "provider_message_id": inbound.provider_message_id,
-            "body": inbound.body[:320], "intent": intent, "status": "received",
-            "created_at": inbound.received_at, "updated_at": iso_utc(self.clock()),
-        })
+        self.store.insert(
+            "SmsMessages",
+            {
+                "PartitionKey": request_id or "uncorrelated",
+                "RowKey": new_id("in"),
+                "direction": "inbound",
+                "technician_id": tech["RowKey"],
+                "from_redacted": redact_phone(inbound.from_phone),
+                "provider": inbound.provider,
+                "provider_message_id": inbound.provider_message_id,
+                "body": inbound.body[:320],
+                "intent": intent,
+                "status": "received",
+                "created_at": inbound.received_at,
+                "updated_at": iso_utc(self.clock()),
+            },
+        )
 
     # -- 6. expiry timer --------------------------------------------------------------------
     def expire_requests(self) -> dict:
@@ -503,8 +662,17 @@ class Workflow:
                     continue
                 try:
                     if status == m.AWAITING_TECHNICIAN:
-                        logger.warning("REQUEST_EXPIRED request=%s technician=%s", entity["RowKey"][-8:], entity.get("assigned_technician_id"))
-                        moved = self._transition(entity, m.EXPIRED, "technician_timeout", {"technician_id": entity.get("assigned_technician_id")})
+                        logger.warning(
+                            "REQUEST_EXPIRED request=%s technician=%s",
+                            entity["RowKey"][-8:],
+                            entity.get("assigned_technician_id"),
+                        )
+                        moved = self._transition(
+                            entity,
+                            m.EXPIRED,
+                            "technician_timeout",
+                            {"technician_id": entity.get("assigned_technician_id")},
+                        )
                         self._dispatch_next(moved)
                     else:
                         logger.warning("REQUEST_EXPIRED request=%s stage=%s", entity["RowKey"][-8:], status)
@@ -528,23 +696,37 @@ class Workflow:
             "status_text": m.CUSTOMER_STATUS_TEXT.get(entity["status"], entity["status"]),
             "service_type": m.SERVICE_TYPES.get(entity["service_type"], entity["service_type"]),
             "service_date": entity.get("service_date"),
-            "requested_window": {"from": _local_str(entity.get("window_start")), "to": _local_str(entity.get("window_end"))},
-            "technician": (tech or {}).get("name") if entity["status"] in (
-                m.AWAITING_TECHNICIAN, m.TECHNICIAN_PROPOSED_TIME, m.AWAITING_CUSTOMER_CONFIRMATION, m.CONFIRMED) else None,
+            "requested_window": {
+                "from": _local_str(entity.get("window_start")),
+                "to": _local_str(entity.get("window_end")),
+            },
+            "technician": (tech or {}).get("name")
+            if entity["status"]
+            in (m.AWAITING_TECHNICIAN, m.TECHNICIAN_PROPOSED_TIME, m.AWAITING_CUSTOMER_CONFIRMATION, m.CONFIRMED)
+            else None,
             "proposed_time": None,
             "next_step": None,
         }
         if include_token and token:
             view["tracking_reference"] = token
-        if entity["status"] in (m.AWAITING_CUSTOMER_CONFIRMATION, m.TECHNICIAN_PROPOSED_TIME, m.CONFIRMED) and entity.get("proposed_start"):
-            view["proposed_time"] = {"start": _local_str(entity["proposed_start"]), "end": _local_str(entity["proposed_end"]),
-                                     "spoken": _local_speech(entity["proposed_start"])}
+        if entity["status"] in (
+            m.AWAITING_CUSTOMER_CONFIRMATION,
+            m.TECHNICIAN_PROPOSED_TIME,
+            m.CONFIRMED,
+        ) and entity.get("proposed_start"):
+            view["proposed_time"] = {
+                "start": _local_str(entity["proposed_start"]),
+                "end": _local_str(entity["proposed_end"]),
+                "spoken": _local_speech(entity["proposed_start"]),
+            }
         view["next_step"] = {
             m.NEW: "Find matching technicians.",
             m.MATCHING: "Send the request to a technician.",
             m.AWAITING_TECHNICIAN: "Wait for the technician's SMS reply; check back later with the tracking reference.",
             m.TECHNICIAN_DECLINED: "Another technician is being contacted.",
-            m.EXPIRED: "Another technician is being contacted." if not entity.get("proposed_start") else "The hold expired; a new request is needed.",
+            m.EXPIRED: "Another technician is being contacted."
+            if not entity.get("proposed_start")
+            else "The hold expired; a new request is needed.",
             m.TECHNICIAN_PROPOSED_TIME: "Ask the customer to confirm the proposed time.",
             m.AWAITING_CUSTOMER_CONFIRMATION: "Ask the customer to confirm the proposed time, then call confirm_booking.",
             m.CONFIRMED: "Booked. The technician will arrive in the confirmed window.",
@@ -557,7 +739,10 @@ class Workflow:
     def confirm_booking(self, tracking_token: str, phone: str, customer_accepts: bool, correlation_id: str) -> dict:
         entity = self._request_by_token(tracking_token, phone)
         if entity["status"] == m.CONFIRMED:
-            return self.public_view(entity, include_token=True, token=tracking_token.upper()) | {"confirmed": True, "already_confirmed": True}
+            return self.public_view(entity, include_token=True, token=tracking_token.upper()) | {
+                "confirmed": True,
+                "already_confirmed": True,
+            }
         if entity["status"] != m.AWAITING_CUSTOMER_CONFIRMATION:
             raise m.WorkflowError("invalid_state", "There is no proposed time waiting for confirmation.", 409)
         tech = self.technician(entity.get("assigned_technician_id") or "")
@@ -566,37 +751,67 @@ class Workflow:
             raise m.WorkflowError("invalid_proposal", "The proposal is incomplete; please contact the office.", 409)
 
         if not customer_accepts:
-            moved = self._transition(entity, m.AWAITING_TECHNICIAN, "customer_rejected_time", {"technician_id": tech["RowKey"]}, "customer",
-                                     proposed_start="", proposed_end="",
-                                     expires_at=iso_utc(self.clock() + timedelta(minutes=REPLY_TIMEOUT_MINUTES)))
+            moved = self._transition(
+                entity,
+                m.AWAITING_TECHNICIAN,
+                "customer_rejected_time",
+                {"technician_id": tech["RowKey"]},
+                "customer",
+                proposed_start="",
+                proposed_end="",
+                expires_at=iso_utc(self.clock() + timedelta(minutes=REPLY_TIMEOUT_MINUTES)),
+            )
             # ask the same technician for another time via a fresh SMS attempt
             attempt_id = new_id("sms")
-            self.store.insert("SmsMessages", {"PartitionKey": entity["RowKey"], "RowKey": attempt_id, "direction": "outbound",
-                                              "technician_id": tech["RowKey"], "to_redacted": redact_phone(tech["phone"]),
-                                              "status": "queued", "provider": "", "provider_message_id": "", "error": "",
-                                              "created_at": iso_utc(self.clock()), "updated_at": iso_utc(self.clock())})
+            self.store.insert(
+                "SmsMessages",
+                {
+                    "PartitionKey": entity["RowKey"],
+                    "RowKey": attempt_id,
+                    "direction": "outbound",
+                    "technician_id": tech["RowKey"],
+                    "to_redacted": redact_phone(tech["phone"]),
+                    "status": "queued",
+                    "provider": "",
+                    "provider_message_id": "",
+                    "error": "",
+                    "created_at": iso_utc(self.clock()),
+                    "updated_at": iso_utc(self.clock()),
+                },
+            )
             self.queue.send(OUTBOUND_QUEUE, {"request_id": entity["RowKey"], "attempt_id": attempt_id})
             return self.public_view(moved, include_token=True, token=tracking_token.upper()) | {"confirmed": False}
 
         # 1. take the confirmation lock (only one caller wins the ETag race)
         lock = new_id("lock")
         try:
-            locked = self.store.update("ServiceRequests", {**entity, "confirm_lock": lock, "updated_at": iso_utc(self.clock())},
-                                       etag=entity.get("etag"))
+            locked = self.store.update(
+                "ServiceRequests",
+                {**entity, "confirm_lock": lock, "updated_at": iso_utc(self.clock())},
+                etag=entity.get("etag"),
+            )
         except ConcurrencyConflict:
-            raise m.WorkflowError("confirmation_in_progress", "This booking is already being confirmed.", 409)
+            raise m.WorkflowError("confirmation_in_progress", "This booking is already being confirmed.", 409) from None
 
         def release(reason: str):
-            try:
+            with contextlib.suppress(ConcurrencyConflict):
                 self.store.update("ServiceRequests", {**locked, "confirm_lock": ""}, etag=locked.get("etag"))
-            except ConcurrencyConflict:
-                pass
             logger.error("BOOKING_FAILED request=%s reason=%s", entity["RowKey"][-8:], reason)
-            record_event(self.store, entity["RowKey"], "booking_failed", entity["status"], entity["status"], {"reason": reason}, "system")
+            record_event(
+                self.store,
+                entity["RowKey"],
+                "booking_failed",
+                entity["status"],
+                entity["status"],
+                {"reason": reason},
+                "system",
+            )
 
         if self.graph is None:
             release("graph_unavailable")
-            raise m.WorkflowError("booking_failed", "Calendar service is unavailable; the booking is not confirmed.", 503)
+            raise m.WorkflowError(
+                "booking_failed", "Calendar service is unavailable; the booking is not confirmed.", 503
+            )
 
         # 2. re-check Outlook right now
         try:
@@ -604,32 +819,67 @@ class Workflow:
             calendar_id = calendars.get(tech.get("calendar_name"))
             if not calendar_id:
                 release("calendar_not_found")
-                raise m.WorkflowError("booking_failed", "The technician's calendar is unavailable; the booking is not confirmed.", 503)
+                raise m.WorkflowError(
+                    "booking_failed", "The technician's calendar is unavailable; the booking is not confirmed.", 503
+                )
             status, _, events = day_status(self.graph, calendar_id, start.date(), correlation_id)
             if status in ("OFF", "SICK", "VACATION"):
                 release(f"technician_{status.lower()}")
-                raise m.WorkflowError("technician_unavailable", "The technician is no longer available that day; the booking is not confirmed.", 409)
+                raise m.WorkflowError(
+                    "technician_unavailable",
+                    "The technician is no longer available that day; the booking is not confirmed.",
+                    409,
+                )
             if busy_in_window(events, start, end):
                 release("slot_taken")
-                raise m.WorkflowError("slot_taken", "That time was just taken on the technician's calendar; the booking is not confirmed.", 409)
+                raise m.WorkflowError(
+                    "slot_taken",
+                    "That time was just taken on the technician's calendar; the booking is not confirmed.",
+                    409,
+                )
             # 3. create the event
             subject = f"[NX] {m.SERVICE_TYPES[entity['service_type']]} - {entity['customer_name'].split()[0]} ({entity.get('postal_fsa') or 'Toronto'})"
-            body = (f"Nexroza job {entity['reply_code']}\nCustomer: {entity['customer_name']}\nPhone: {entity['customer_phone']}\n"
-                    f"Address: {entity['address']}\nIssue: {entity['issue']}\nTracking: {tracking_token.upper()}")
-            event = self.graph.create_event(calendar_id, subject, body, start, end, correlation_id, location=entity["address"])
+            body = (
+                f"Nexroza job {entity['reply_code']}\nCustomer: {entity['customer_name']}\nPhone: {entity['customer_phone']}\n"
+                f"Address: {entity['address']}\nIssue: {entity['issue']}\nTracking: {tracking_token.upper()}"
+            )
+            event = self.graph.create_event(
+                calendar_id, subject, body, start, end, correlation_id, location=entity["address"]
+            )
         except (OutlookAuthorizationError, GraphError) as exc:
             release(type(exc).__name__)
-            raise m.WorkflowError("booking_failed", "The calendar could not be updated; the booking is not confirmed.", 503) from exc
+            raise m.WorkflowError(
+                "booking_failed", "The calendar could not be updated; the booking is not confirmed.", 503
+            ) from exc
 
         event_id = event.get("id", "")
         booking_id = new_id("bk")
-        self.store.insert("Bookings", {"PartitionKey": entity["RowKey"], "RowKey": booking_id, "technician_id": tech["RowKey"],
-                                       "calendar_id": calendar_id, "graph_event_id": event_id,
-                                       "start": start.isoformat(), "end": end.isoformat(), "created_at": iso_utc(self.clock())})
+        self.store.insert(
+            "Bookings",
+            {
+                "PartitionKey": entity["RowKey"],
+                "RowKey": booking_id,
+                "technician_id": tech["RowKey"],
+                "calendar_id": calendar_id,
+                "graph_event_id": event_id,
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "created_at": iso_utc(self.clock()),
+            },
+        )
         # 4. confirm (still under our lock / etag)
-        confirmed = self._transition(locked, m.CONFIRMED, "booked", {"booking_id": booking_id, "graph_event_id": event_id[:12] + "…"},
-                                     "customer", etag=locked.get("etag"), confirm_lock="", booking_id=booking_id, graph_event_id=event_id,
-                                     expires_at="")
+        confirmed = self._transition(
+            locked,
+            m.CONFIRMED,
+            "booked",
+            {"booking_id": booking_id, "graph_event_id": event_id[:12] + "…"},
+            "customer",
+            etag=locked.get("etag"),
+            confirm_lock="",
+            booking_id=booking_id,
+            graph_event_id=event_id,
+            expires_at="",
+        )
         logger.info("BOOKING_CONFIRMED request=%s technician=%s", entity["RowKey"][-8:], tech["RowKey"])
         return self.public_view(confirmed, include_token=True, token=tracking_token.upper()) | {"confirmed": True}
 

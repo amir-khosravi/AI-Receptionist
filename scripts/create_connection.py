@@ -12,19 +12,30 @@ Requires: az login with rights on both resource groups.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 
-import os
 import requests
 from azure.identity import AzureCliCredential
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import deployconf as cfg  # noqa: E402
+import deployconf as cfg
 
-cfg.require("AZURE_SUBSCRIPTION_ID", "FOUNDRY_RESOURCE_GROUP", "FOUNDRY_ACCOUNT", "FOUNDRY_PROJECT",
-            "NEXROZA_RESOURCE_GROUP", "NEXROZA_FUNCTION_APP")
-SUBSCRIPTION, FOUNDRY_RG, FOUNDRY_ACCOUNT, FOUNDRY_PROJECT = cfg.SUBSCRIPTION, cfg.FOUNDRY_RG, cfg.FOUNDRY_ACCOUNT, cfg.FOUNDRY_PROJECT
+cfg.require(
+    "AZURE_SUBSCRIPTION_ID",
+    "FOUNDRY_RESOURCE_GROUP",
+    "FOUNDRY_ACCOUNT",
+    "FOUNDRY_PROJECT",
+    "NEXROZA_RESOURCE_GROUP",
+    "NEXROZA_FUNCTION_APP",
+)
+SUBSCRIPTION, FOUNDRY_RG, FOUNDRY_ACCOUNT, FOUNDRY_PROJECT = (
+    cfg.SUBSCRIPTION,
+    cfg.FOUNDRY_RG,
+    cfg.FOUNDRY_ACCOUNT,
+    cfg.FOUNDRY_PROJECT,
+)
 CONNECTION_NAME = "nexroza-calendar-mcp"
 FUNCTION_RG, FUNCTION_APP, MCP_URL = cfg.RG, cfg.APP, cfg.MCP_URL
 
@@ -37,9 +48,24 @@ ARM = (
 
 def main() -> None:
     key = subprocess.run(
-        ["az", "functionapp", "keys", "list", "-g", FUNCTION_RG, "-n", FUNCTION_APP,
-         "--query", "systemKeys.mcp_extension", "-o", "tsv"],
-        capture_output=True, text=True, shell=sys.platform.startswith("win"), check=True,
+        [
+            "az",
+            "functionapp",
+            "keys",
+            "list",
+            "-g",
+            FUNCTION_RG,
+            "-n",
+            FUNCTION_APP,
+            "--query",
+            "systemKeys.mcp_extension",
+            "-o",
+            "tsv",
+        ],
+        capture_output=True,
+        text=True,
+        shell=sys.platform.startswith("win"),
+        check=True,
     ).stdout.strip()
     if len(key) < 30:
         sys.exit("Could not read the mcp_extension system key.")
@@ -59,8 +85,17 @@ def main() -> None:
     if not response.ok:
         sys.exit(f"ARM PUT failed: HTTP {response.status_code} {response.text[:300].replace(key, '<redacted>')}")
     props = response.json().get("properties", {})
-    print(json.dumps({"connection": CONNECTION_NAME, "category": props.get("category"),
-                      "authType": props.get("authType"), "target": props.get("target")}, indent=2))
+    print(
+        json.dumps(
+            {
+                "connection": CONNECTION_NAME,
+                "category": props.get("category"),
+                "authType": props.get("authType"),
+                "target": props.get("target"),
+            },
+            indent=2,
+        )
+    )
     print("Key stored in the Foundry connection (not shown).")
 
 

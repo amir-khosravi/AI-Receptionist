@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import deployconf as cfg  # noqa: E402
+import deployconf as cfg
 
 cfg.require("NEXROZA_RESOURCE_GROUP", "NEXROZA_FUNCTION_APP", "NEXROZA_STORAGE_ACCOUNT", "GRAPH_CLIENT_ID")
 RG, APP, BASE, MCP = cfg.RG, cfg.APP, cfg.BASE, cfg.MCP_URL
@@ -42,8 +42,20 @@ def az(*args) -> str:
 
 def keys() -> tuple[str, str, str]:
     data = json.loads(az("functionapp", "keys", "list", "-g", RG, "-n", APP, "-o", "json"))
-    secret = az("functionapp", "config", "appsettings", "list", "-g", RG, "-n", APP,
-                "--query", "[?name=='SMS_WEBHOOK_SECRET'].value", "-o", "tsv")
+    secret = az(
+        "functionapp",
+        "config",
+        "appsettings",
+        "list",
+        "-g",
+        RG,
+        "-n",
+        APP,
+        "--query",
+        "[?name=='SMS_WEBHOOK_SECRET'].value",
+        "-o",
+        "tsv",
+    )
     return data["systemKeys"]["mcp_extension"], data["masterKey"], secret
 
 
@@ -56,8 +68,17 @@ class Mcp:
         self.n += 1
         response = requests.post(
             MCP,
-            headers={"x-functions-key": self.key, "Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
-            json={"jsonrpc": "2.0", "id": self.n, "method": "tools/call", "params": {"name": tool, "arguments": arguments}},
+            headers={
+                "x-functions-key": self.key,
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+            },
+            json={
+                "jsonrpc": "2.0",
+                "id": self.n,
+                "method": "tools/call",
+                "params": {"name": tool, "arguments": arguments},
+            },
             timeout=120,
         )
         response.raise_for_status()
@@ -68,9 +89,16 @@ class Mcp:
         return json.loads(result["result"]["content"][0]["text"])
 
     def tools(self) -> list[str]:
-        response = requests.post(MCP, headers={"x-functions-key": self.key, "Content-Type": "application/json",
-                                               "Accept": "application/json, text/event-stream"},
-                                 json={"jsonrpc": "2.0", "id": 0, "method": "tools/list", "params": {}}, timeout=60)
+        response = requests.post(
+            MCP,
+            headers={
+                "x-functions-key": self.key,
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+            },
+            json={"jsonrpc": "2.0", "id": 0, "method": "tools/list", "params": {}},
+            timeout=60,
+        )
         data = next(line[6:] for line in response.text.splitlines() if line.startswith("data: "))
         return sorted(t["name"] for t in json.loads(data)["result"]["tools"])
 
@@ -78,13 +106,19 @@ class Mcp:
 def webhook(secret: str, payload: dict, bad_signature: bool = False) -> requests.Response:
     raw = json.dumps(payload).encode()
     sig = "bad" if bad_signature else hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
-    return requests.post(f"{BASE}/api/sms/inbound", data=raw, headers={"Content-Type": "application/json", "x-mock-signature": sig}, timeout=60)
+    return requests.post(
+        f"{BASE}/api/sms/inbound",
+        data=raw,
+        headers={"Content-Type": "application/json", "x-mock-signature": sig},
+        timeout=60,
+    )
 
 
 def technician_phone(technician_id: str) -> str:
     """Seeded (placeholder) technician number, read with the caller's Azure identity."""
     from azure.data.tables import TableClient
     from azure.identity import AzureCliCredential
+
     client = TableClient(endpoint=cfg.TABLE_ENDPOINT, table_name="Technicians", credential=AzureCliCredential())
     return client.get_entity("technician", technician_id)["phone"]
 
@@ -122,28 +156,52 @@ def main() -> None:
         day = candidate.date().isoformat()
     phone = "416-555-0142"
     print(f"\n[1] create_service_request for {day}")
-    created = mcp.call("create_service_request", customer_name="E2E Test Customer", callback_phone=phone,
-                       address="1 Test Ave, Scarborough", postal_code="M1B 1A1", service_type="water_heaters",
-                       issue="gas water heater leaking (e2e test)", preferred_date=day, preferred_time_from="16:00",
-                       preferred_time_to="20:00", sms_consent=True, is_emergency=False, idempotency_key=str(uuid.uuid4()))
+    created = mcp.call(
+        "create_service_request",
+        customer_name="E2E Test Customer",
+        callback_phone=phone,
+        address="1 Test Ave, Scarborough",
+        postal_code="M1B 1A1",
+        service_type="water_heaters",
+        issue="gas water heater leaking (e2e test)",
+        preferred_date=day,
+        preferred_time_from="16:00",
+        preferred_time_to="20:00",
+        sms_consent=True,
+        is_emergency=False,
+        idempotency_key=str(uuid.uuid4()),
+    )
     token = created["tracking_reference"]
     print("   status:", created["status"], "| reference:", token[:5] + "…")
 
     print("[2] find_matching_technicians")
     match = mcp.call("find_matching_technicians", tracking_reference=token, callback_phone=phone)
-    print("   candidates:", [(c["technician"], c["outlook_status"]) for c in match["candidates"]], match.get("no_match_reasons"))
+    print(
+        "   candidates:",
+        [(c["technician"], c["outlook_status"]) for c in match["candidates"]],
+        match.get("no_match_reasons"),
+    )
     if not match["candidates"]:
         sys.exit("no eligible technician on that date; pick another --date")
 
     print("[3] send_technician_request (returns immediately)")
     t0 = time.time()
     sent = mcp.call("send_technician_request", tracking_reference=token, callback_phone=phone)
-    print(f"   status: {sent['status']} technician: {sent['technician']} deadline: {sent['reply_deadline']} ({time.time() - t0:.1f}s)")
+    print(
+        f"   status: {sent['status']} technician: {sent['technician']} deadline: {sent['reply_deadline']} ({time.time() - t0:.1f}s)"
+    )
 
     print("[4] waiting for the queue to send the mock SMS…")
-    view = wait_for(lambda: admin_view(master, token), lambda v: any(s["status"] == "mock_sent" for s in v.get("sms", [])))
+    view = wait_for(
+        lambda: admin_view(master, token), lambda v: any(s["status"] == "mock_sent" for s in v.get("sms", []))
+    )
     attempt = next(s for s in view["sms"] if s["status"] == "mock_sent")
-    print("   mock SMS sent by the Function: provider_message_id:", attempt["provider_message_id"][:10] + "…", "technician:", attempt["technician_id"])
+    print(
+        "   mock SMS sent by the Function: provider_message_id:",
+        attempt["provider_message_id"][:10] + "…",
+        "technician:",
+        attempt["technician_id"],
+    )
     tech_phone = technician_phone(attempt["technician_id"])
 
     print("[5] bad webhook signature must be rejected")
@@ -151,13 +209,28 @@ def main() -> None:
 
     print("[6] technician replies via signed mock webhook: 'I can do 5:30 PM'")
     msg_id = f"e2e-{uuid.uuid4().hex[:8]}"
-    print("   HTTP", webhook(secret, {"from": tech_phone, "body": "I can do 5:30 PM", "message_id": msg_id}).status_code)
-    print("   duplicate delivery HTTP", webhook(secret, {"from": tech_phone, "body": "I can do 5:30 PM", "message_id": msg_id}).status_code)
+    print(
+        "   HTTP", webhook(secret, {"from": tech_phone, "body": "I can do 5:30 PM", "message_id": msg_id}).status_code
+    )
+    print(
+        "   duplicate delivery HTTP",
+        webhook(secret, {"from": tech_phone, "body": "I can do 5:30 PM", "message_id": msg_id}).status_code,
+    )
 
     print("[7] waiting for the inbound queue…")
-    wait_for(lambda: admin_view(master, token), lambda v: v.get("status") in ("technician_proposed_time", "awaiting_customer_confirmation"))
+    wait_for(
+        lambda: admin_view(master, token),
+        lambda v: v.get("status") in ("technician_proposed_time", "awaiting_customer_confirmation"),
+    )
     status = mcp.call("get_service_request_status", tracking_reference=token, callback_phone=phone[-4:])
-    print("   status:", status["status"], "| proposed:", status["proposed_time"]["spoken"], "| technician:", status["technician"])
+    print(
+        "   status:",
+        status["status"],
+        "| proposed:",
+        status["proposed_time"]["spoken"],
+        "| technician:",
+        status["technician"],
+    )
     proposals = len([s for s in admin_view(master, token)["sms"] if s["direction"] == "inbound"])
     print("   inbound messages stored:", proposals, "(duplicate ignored)" if proposals == 1 else "(!)")
 
@@ -180,6 +253,7 @@ def main() -> None:
         # remove the test booking from the owner's calendar using the Function's own Graph client locally
         os.environ.setdefault("AzureWebJobsStorage__blobServiceUri", cfg.BLOB_ENDPOINT)
         from nexroza.graph import GraphClient
+
         GraphClient().delete_event(event_id, "e2e-cleanup")
         print("[10] test event removed from Outlook")
     print("\nE2E OK")

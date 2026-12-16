@@ -8,12 +8,21 @@ from .store import Store
 from .util import iso_utc
 
 SKILLS = [
-    {"skill_code": "general_plumbing", "name": "General plumbing",
-     "keywords": ["leak", "pipe", "faucet", "tap", "toilet", "sink", "valve", "plumbing", "burst", "shutoff"]},
-    {"skill_code": "drain_services", "name": "Drain services",
-     "keywords": ["drain", "clog", "clogged", "backup", "sewer", "blocked", "snake", "camera"]},
-    {"skill_code": "water_heaters", "name": "Water heaters",
-     "keywords": ["water heater", "hot water", "tank", "tankless", "boiler", "gas water heater", "no hot water"]},
+    {
+        "skill_code": "general_plumbing",
+        "name": "General plumbing",
+        "keywords": ["leak", "pipe", "faucet", "tap", "toilet", "sink", "valve", "plumbing", "burst", "shutoff"],
+    },
+    {
+        "skill_code": "drain_services",
+        "name": "Drain services",
+        "keywords": ["drain", "clog", "clogged", "backup", "sewer", "blocked", "snake", "camera"],
+    },
+    {
+        "skill_code": "water_heaters",
+        "name": "Water heaters",
+        "keywords": ["water heater", "hot water", "tank", "tankless", "boiler", "gas water heater", "no hot water"],
+    },
 ]
 
 WEEKDAY = ["mon", "tue", "wed", "thu", "fri"]
@@ -24,8 +33,8 @@ TECHNICIANS = [
         "name": "John",
         "calendar_name": "John - Plumbing",
         "skills": ["general_plumbing", "water_heaters"],
-        "service_areas": ["M"],                      # FSA prefixes: all of Toronto
-        "phone": "+15555550101",                     # placeholder, replace via admin seed
+        "service_areas": ["M"],  # FSA prefixes: all of Toronto
+        "phone": "+15555550101",  # placeholder, replace via admin seed
         "active": True,
         "sms_opt_out": False,
         "weekly_schedule": {**{d: [["08:00", "18:00"]] for d in WEEKDAY}, "sat": [["09:00", "15:00"]], "sun": []},
@@ -35,7 +44,7 @@ TECHNICIANS = [
         "name": "Sara",
         "calendar_name": "Sara - Drain Services",
         "skills": ["drain_services", "general_plumbing"],
-        "service_areas": ["M", "L1"],                # Toronto + Pickering/Ajax
+        "service_areas": ["M", "L1"],  # Toronto + Pickering/Ajax
         "phone": "+15555550102",
         "active": True,
         "sms_opt_out": False,

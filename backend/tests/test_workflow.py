@@ -1,9 +1,9 @@
 """Workflow tests with in-memory store, fake Graph and the mock SMS provider."""
+
 import json
 import os
-import sys
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -20,14 +20,17 @@ from nexroza.workflow import OUTBOUND_QUEUE, Queue, Workflow
 
 # Wednesday 2026-09-16 (a normal weekday for every seeded schedule)
 DAY = "2026-09-16"
-NOW = datetime(2026, 9, 16, 12, 0, tzinfo=TORONTO_TZ).astimezone(timezone.utc)
+NOW = datetime(2026, 9, 16, 12, 0, tzinfo=TORONTO_TZ).astimezone(UTC)
 CAL = {"John - Plumbing": "cal_john", "Sara - Drain Services": "cal_sara", "Michael - Water Heaters": "cal_michael"}
 
 
 def ev(subject, start, end, all_day=False):
-    return {"subject": subject, "isAllDay": all_day,
-            "start": {"dateTime": start, "timeZone": "America/Toronto"},
-            "end": {"dateTime": end, "timeZone": "America/Toronto"}}
+    return {
+        "subject": subject,
+        "isAllDay": all_day,
+        "start": {"dateTime": start, "timeZone": "America/Toronto"},
+        "end": {"dateTime": end, "timeZone": "America/Toronto"},
+    }
 
 
 class FakeGraph:
@@ -44,6 +47,7 @@ class FakeGraph:
 
     def calendar_view(self, calendar_id, start, end, correlation_id):
         from nexroza.graph import overlaps
+
         return [e for e in self.events[calendar_id] if overlaps(e, start, end)]
 
     def create_event(self, calendar_id, subject, body, start, end, correlation_id, location=None):
@@ -51,7 +55,9 @@ class FakeGraph:
             raise self.fail_create
         event = {"id": f"evt_{len(self.created) + 1}", "subject": subject, "calendar": calendar_id}
         self.created.append(event)
-        self.events[calendar_id].append(ev(subject, start.replace(tzinfo=None).isoformat(), end.replace(tzinfo=None).isoformat()))
+        self.events[calendar_id].append(
+            ev(subject, start.replace(tzinfo=None).isoformat(), end.replace(tzinfo=None).isoformat())
+        )
         return event
 
 
@@ -72,10 +78,19 @@ def wf():
 
 
 def create(wf, **overrides):
-    args = dict(customer_name="Ali Test", callback_phone="416-555-0199", address="10 Test St, Scarborough",
-                postal_code="M1B 2K3", service_type="water_heaters", issue="gas water heater leaking",
-                preferred_date=DAY, preferred_time_from="16:00", preferred_time_to="20:00", sms_consent=True,
-                is_emergency=False)
+    args = dict(
+        customer_name="Ali Test",
+        callback_phone="416-555-0199",
+        address="10 Test St, Scarborough",
+        postal_code="M1B 2K3",
+        service_type="water_heaters",
+        issue="gas water heater leaking",
+        preferred_date=DAY,
+        preferred_time_from="16:00",
+        preferred_time_to="20:00",
+        sms_consent=True,
+        is_emergency=False,
+    )
     args.update(overrides)
     return wf.create_service_request(**args)
 
@@ -91,7 +106,16 @@ def drain_outbound(wf):
 
 
 def reply(wf, from_phone, body, message_id=None):
-    return wf.handle_inbound(InboundSms("mock", message_id or f"msg_{body}_{from_phone}", normalize_phone(from_phone), None, body, "2026-09-16T17:00:00Z"))
+    return wf.handle_inbound(
+        InboundSms(
+            "mock",
+            message_id or f"msg_{body}_{from_phone}",
+            normalize_phone(from_phone),
+            None,
+            body,
+            "2026-09-16T17:00:00Z",
+        )
+    )
 
 
 def to_awaiting(wf, **overrides):
@@ -106,6 +130,7 @@ def to_awaiting(wf, **overrides):
 # --------------------------------------------------------------------------- #
 # validation and state machine
 # --------------------------------------------------------------------------- #
+
 
 def test_validation_errors(wf):
     with pytest.raises(m.WorkflowError) as e:
@@ -158,14 +183,15 @@ def test_idempotent_create(wf):
 # matching
 # --------------------------------------------------------------------------- #
 
+
 def test_matching_skill_area_schedule_and_outlook(wf):
     created = create(wf)
     token, phone = created["tracking_reference"], "4165550199"
     result = wf.find_matching_technicians(token, phone, "c")
     names = [c["technician"] for c in result["candidates"]]
-    assert names[0] == "Michael"           # primary water_heaters skill first
-    assert "John" in names                 # secondary skill
-    assert "Sara" not in names             # no water_heaters skill
+    assert names[0] == "Michael"  # primary water_heaters skill first
+    assert "John" in names  # secondary skill
+    assert "Sara" not in names  # no water_heaters skill
     assert result["status"] == "matching"
 
 
@@ -189,7 +215,11 @@ def test_matching_respects_service_area_and_schedule(wf):
     # Sunday: nobody is scheduled
     sunday = create(wf, preferred_date="2026-09-20", preferred_time_from="09:00", preferred_time_to="12:00")
     res = wf.find_matching_technicians(sunday["tracking_reference"], "4165550199", "c")
-    assert res["candidates"] == [] and "schedule" in res["no_match_reasons"] and "outlook_off" not in res["no_match_reasons"]
+    assert (
+        res["candidates"] == []
+        and "schedule" in res["no_match_reasons"]
+        and "outlook_off" not in res["no_match_reasons"]
+    )
     # late evening: only Michael works until 20:00
     late = create(wf, preferred_time_from="18:30", preferred_time_to="20:00", service_type="general_plumbing")
     res = wf.find_matching_technicians(late["tracking_reference"], "4165550199", "c")
@@ -209,8 +239,9 @@ def test_check_availability_dst_day(wf):
 # SMS send, replies, fallback, timeout
 # --------------------------------------------------------------------------- #
 
+
 def test_send_is_async_and_sms_content_is_minimal(wf):
-    token, phone, sent = to_awaiting(wf)
+    _token, _phone, sent = to_awaiting(wf)
     assert sent["status"] == "awaiting_technician" and sent["technician"] == "Michael"
     body = wf.sms.sent[0]["body"]
     assert "Water heaters" in body and "M1B" in body and "Reply YES" in body and "STOP" in body
@@ -221,7 +252,7 @@ def test_send_is_async_and_sms_content_is_minimal(wf):
 
 
 def test_outbound_retry_does_not_double_send(wf):
-    token, phone, _ = to_awaiting(wf)
+    _token, _phone, _ = to_awaiting(wf)
     attempt = wf.store.query("SmsMessages", "direction eq 'outbound'")[0]
     again = wf.process_outbound({"request_id": attempt["PartitionKey"], "attempt_id": attempt["RowKey"]})
     assert again["skipped"] is True and len(wf.sms.sent) == 1
@@ -231,7 +262,7 @@ def test_reply_proposes_time_then_customer_confirms_and_books(wf):
     token, phone, _ = to_awaiting(wf)
     out = reply(wf, "+15555550103", "I can do 5:30 PM")
     assert out["intent"] == "propose" and out["proposed_start"].startswith("2026-09-16T17:30")
-    status = wf.get_service_request_status(token, "0199")     # last-4 verification
+    status = wf.get_service_request_status(token, "0199")  # last-4 verification
     assert status["status"] == "awaiting_customer_confirmation"
     assert status["proposed_time"]["start"] == "2026-09-16 17:30" and status["technician"] == "Michael"
     result = wf.confirm_booking(token, phone, True, "c")
@@ -275,7 +306,7 @@ def test_timeout_falls_back_then_fails_when_nobody_left(wf):
 
 
 def test_duplicate_webhook_is_ignored(wf):
-    token, phone, _ = to_awaiting(wf)
+    _token, _phone, _ = to_awaiting(wf)
     first = reply(wf, "+15555550103", "5pm", message_id="dup1")
     second = reply(wf, "+15555550103", "5pm", message_id="dup1")
     assert first["intent"] == "propose" and second == {"duplicate": True}
@@ -323,6 +354,7 @@ def test_sms_send_failure_falls_back(wf):
 # confirmation edge cases
 # --------------------------------------------------------------------------- #
 
+
 def test_confirm_requires_awaiting_customer_confirmation(wf):
     token, phone, _ = to_awaiting(wf)
     with pytest.raises(m.WorkflowError) as e:
@@ -368,6 +400,7 @@ def test_concurrent_confirmation_only_one_wins(wf):
             results.append(wf.confirm_booking(token, phone, True, "c"))
         except m.WorkflowError as exc:
             results.append(exc.code)
+
     threads = [threading.Thread(target=worker) for _ in range(4)]
     for t in threads:
         t.start()
@@ -391,6 +424,7 @@ def test_customer_rejects_time_asks_technician_again(wf):
 # --------------------------------------------------------------------------- #
 # secure lookup and provider security
 # --------------------------------------------------------------------------- #
+
 
 def test_secure_lookup_rejects_wrong_phone_and_guessed_tokens(wf):
     created = create(wf)
@@ -419,6 +453,7 @@ def test_mock_webhook_signature_required():
 
 def test_twilio_signature_validation():
     from nexroza.sms import TwilioSmsProvider
+
     provider = TwilioSmsProvider(account_sid="AC1", auth_token="tok", from_number="+10000000000")
     url = "https://example.com/api/sms/inbound"
     params = {"From": "+15555550103", "Body": "yes", "MessageSid": "SM1", "To": "+10000000000"}
@@ -445,11 +480,13 @@ def test_redaction_and_reply_parsing():
 
 def test_outlook_failure_surfaces_as_safe_error(wf):
     from nexroza.graph import OutlookAuthorizationError
+
     wf.graph.fail_all = OutlookAuthorizationError("reauthorization_required", "renew")
     created = create(wf)
     with pytest.raises(OutlookAuthorizationError):
         wf.find_matching_technicians(created["tracking_reference"], "4165550199", "c")
     import function_app
+
     tool = function_app.find_matching_technicians._function.get_user_function().__wrapped__
     function_app._workflow = wf
     out = json.loads(tool(created["tracking_reference"], "4165550199"))
@@ -459,28 +496,42 @@ def test_outlook_failure_surfaces_as_safe_error(wf):
 
 def test_twilio_signature_accepts_canonical_public_url_and_port_variants(monkeypatch):
     from nexroza.sms import TwilioSmsProvider
+
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://func-api-example.azurewebsites.net")
     provider = TwilioSmsProvider(account_sid="AC1", auth_token="tok", from_number="+10000000000")
     params = {"From": "+15555550103", "Body": "5:30 PM", "MessageSid": "SM2", "To": "+10000000000"}
-    raw = "&".join(f"{k}={v.replace('+', '%2B').replace(' ', '+').replace(':', '%3A')}" for k, v in params.items()).encode()
+    raw = "&".join(
+        f"{k}={v.replace('+', '%2B').replace(' ', '+').replace(':', '%3A')}" for k, v in params.items()
+    ).encode()
     public = "https://func-api-example.azurewebsites.net/api/sms/inbound"
     sig = provider.compute_signature("tok", public, params)
     # host reports a different scheme/port internally; signature was made over the public URL
-    for seen in ("http://func-api-example.azurewebsites.net/api/sms/inbound", public + "", "https://func-api-example.azurewebsites.net:443/api/sms/inbound"):
+    for seen in (
+        "http://func-api-example.azurewebsites.net/api/sms/inbound",
+        public + "",
+        "https://func-api-example.azurewebsites.net:443/api/sms/inbound",
+    ):
         msgs = provider.parse_inbound({"X-Twilio-Signature": sig}, raw, seen, {})
         assert msgs[0].body == "5:30 PM"
-    sig_port = provider.compute_signature("tok", "https://func-api-example.azurewebsites.net:443/api/sms/inbound", params)
+    sig_port = provider.compute_signature(
+        "tok", "https://func-api-example.azurewebsites.net:443/api/sms/inbound", params
+    )
     assert provider.parse_inbound({"X-Twilio-Signature": sig_port}, raw, public, {})[0].provider_message_id == "SM2"
 
 
 def test_twilio_status_callback_parse(monkeypatch):
     from nexroza.sms import TwilioSmsProvider, WebhookSignatureError
+
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.com")
     provider = TwilioSmsProvider(account_sid="AC1", auth_token="tok", from_number="+10000000000")
     params = {"MessageSid": "SM9", "MessageStatus": "delivered", "To": "+15555550103"}
-    raw = "MessageSid=SM9&MessageStatus=delivered&To=%2B15555550103".encode()
+    raw = b"MessageSid=SM9&MessageStatus=delivered&To=%2B15555550103"
     sig = provider.compute_signature("tok", "https://example.com/api/sms/status", params)
-    assert provider.parse_status({"X-Twilio-Signature": sig}, raw, "https://example.com/api/sms/status") == ("SM9", "delivered", None)
+    assert provider.parse_status({"X-Twilio-Signature": sig}, raw, "https://example.com/api/sms/status") == (
+        "SM9",
+        "delivered",
+        None,
+    )
     with pytest.raises(WebhookSignatureError):
         provider.parse_status({"X-Twilio-Signature": "x"}, raw, "https://example.com/api/sms/status")
 
@@ -493,31 +544,50 @@ def test_twilio_send_failure_is_reported_not_masked(monkeypatch):
         def post(self, *a, **k):
             class R:
                 status_code = 401
+
                 def json(self):
                     return {"code": 20003, "message": "Authenticate"}
+
             return R()
-    provider = TwilioSmsProvider(account_sid="AC1", auth_token="bad", from_number="+10000000000", session=FailingSession())
+
+    provider = TwilioSmsProvider(
+        account_sid="AC1", auth_token="bad", from_number="+10000000000", session=FailingSession()
+    )
     result = provider.send("+15555550103", "hi", "ABCD")
-    assert result.ok is False and result.status == "failed" and result.error == "twilio_401_20003" and result.provider == "twilio"
+    assert (
+        result.ok is False
+        and result.status == "failed"
+        and result.error == "twilio_401_20003"
+        and result.provider == "twilio"
+    )
 
 
 def test_twilio_trial_template_mode_is_explicit_and_off_by_default(monkeypatch):
     from nexroza.sms import TwilioSmsProvider
+
     seen = {}
 
     class Session:
         def post(self, url, data=None, auth=None, timeout=None):
             seen.update(data)
+
             class R:
                 status_code = 201
+
                 def json(self):
                     return {"sid": "SM1", "status": "queued"}
+
             return R()
+
     monkeypatch.delenv("TWILIO_TRIAL_TEMPLATE", raising=False)
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.com")
     p = TwilioSmsProvider(account_sid="AC1", auth_token="t", from_number="+10000000000", session=Session())
     p.send("+15555550103", "Nexroza job ABCD", "ABCD")
-    assert seen["Body"] == "Nexroza job ABCD" and seen["From"] == "+10000000000" and seen["StatusCallback"] == "https://example.com/api/sms/status"
+    assert (
+        seen["Body"] == "Nexroza job ABCD"
+        and seen["From"] == "+10000000000"
+        and seen["StatusCallback"] == "https://example.com/api/sms/status"
+    )
     monkeypatch.setenv("TWILIO_TRIAL_TEMPLATE", "sms_appointment_reminders")
     seen.clear()
     p.send("+15555550103", "Nexroza job ABCD", "ABCD")
