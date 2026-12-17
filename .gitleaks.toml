@@ -1,0 +1,12 @@
+# gitleaks config: the default rules, plus known false positives.
+# Add an entry only for a value that is public by design, with the reason. Never for a real secret:
+# rotate it and remove it from history instead.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Azure built-in role definition ids (Key Vault Secrets User / Officer): public constants, not secrets"
+regexes = [
+  '''4633458b-17de-408a-b874-0445c86b69e6''',
+  '''b86a8fe4-44ce-4948-aee5-eccb2c155cd7''',
+]
