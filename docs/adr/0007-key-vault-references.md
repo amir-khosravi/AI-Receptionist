@@ -39,10 +39,3 @@ and CI would have needed the values to deploy.
 - A missing secret shows as a Key Vault reference error on the Function App's
   configuration page and as signature failures, not as a silent fallback.
 - The deployer is *Key Vault Secrets Officer* so the hook can create the first secret.
-
-## Interview question this answers
-
-"Where do your secrets live?" — In Key Vault. The app reads them with its managed identity
-through Key Vault references, the pipeline never sees them, and rotation does not need a
-deploy. If a reference fails, the code treats the secret as missing rather than using the
-placeholder text.

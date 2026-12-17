@@ -66,13 +66,3 @@ poison handler skipped it.
 - Workflow tuning gained settings (`EMERGENCY_*`, `CONFIRM_LEASE_SECONDS`,
   `MAX_CLARIFICATIONS`, `OWNER_ALERT_PHONE`, `BRAND_NAME`), exposed as Bicep
   parameters.
-
-## Interview question this answers
-
-"What happens after the chat ends?" — The server owns the rest of the lifecycle.
-The technician's yes puts a tentative hold on their calendar so the slot cannot
-vanish while the customer decides; the customer is texted at each step instead of
-having to come back and ask; they can cancel or move the booking through the same
-verified tools; and emergencies go to two on-call technicians at once with a
-five-minute deadline and an alert to the owner. Every one of those is a state
-transition with a test, not a promise in the prompt.

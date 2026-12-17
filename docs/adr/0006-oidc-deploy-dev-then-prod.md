@@ -51,10 +51,3 @@ who deployed what, and a mistake went straight to the live system.
   Administrator) on its subscription, because the templates create role assignments, and
   the Graph permission `Application.ReadWrite.OwnedBy` for the Entra app in `entra.bicep`.
 - An agent evaluation gate between dev and prod is still to come (with the eval suite).
-
-## Interview question this answers
-
-"How do you deploy?" — A merge to main runs CI, then deploys to dev with OIDC, so there is
-no stored cloud secret. Prod is the same workflow with a different GitHub environment, and
-it waits for a required reviewer. Infrastructure is Bicep, so prod is built from the same
-templates as dev, with differences in one reviewed settings file.
