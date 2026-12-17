@@ -60,14 +60,3 @@ both write.
 - The confirm path makes one extra Graph read for the post-write check.
 - `backend/tests/test_booking_race.py` stages each interleaving with a Graph fake
   that can pause inside a call, crash after creating, or add a competing event.
-
-## Interview question this answers
-
-"How do you make sure a booking is written exactly once?" — Three layers. A
-state-machine lease taken with an optimistic-concurrency write decides who may
-write; the write itself is idempotent (a PATCH of the hold, or a create with a
-deterministic transactionId) so retries are safe; and a check after the write
-settles races with writers I do not control, with a tie-break both sides agree
-on. I found the original bug by reading the code, reproduced it with a probe,
-and wrote a test that pauses the first caller inside Graph, which is the
-interleaving the old test could never produce.
