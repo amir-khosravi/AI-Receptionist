@@ -1,6 +1,6 @@
 # 0013. Host the chat API on Container Apps, with managed Redis in prod and a sidecar in dev
 
-- Status: Accepted
+- Status: Accepted; the container registry part is superseded by [0014](0014-low-cost-public-demo-environment.md)
 - Date: 2026-12-17
 
 ## Context

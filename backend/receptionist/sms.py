@@ -7,6 +7,9 @@
   ``SMSReceived`` events (validation handshake + shared secret query key).
 
 Selection: ``SMS_PROVIDER`` = ``mock`` (default) | ``twilio`` | ``acs``.
+With ``SMS_REAL_ALLOWLIST`` set (comma-separated E.164 numbers), a real provider only texts
+those numbers; every other message is recorded by the mock provider instead (``AllowlistSmsProvider``).
+That is the public-demo mode: the operator's own phone gets real texts, visitors' numbers never do.
 No provider credential is ever logged. Phone numbers are redacted in logs.
 """
 
@@ -341,10 +344,49 @@ class AcsSmsProvider:
         return out
 
 
+class AllowlistSmsProvider:
+    """Sends through the real provider only to allowlisted numbers; records every other message with the mock.
+
+    Inbound webhooks are checked with the real provider's signature first and the mock's HMAC
+    second, so both real replies and simulated ones (signed with ``SMS_WEBHOOK_SECRET``) work.
+    Anything else the endpoints need (``parse_status``) is the real provider's.
+    """
+
+    def __init__(self, real: SmsProvider, mock: MockSmsProvider, allowlist: set[str]):
+        self.real = real
+        self.mock = mock
+        self.allowlist = allowlist
+        self.name = real.name
+
+    def send(self, to_phone: str, body: str, reference: str) -> SmsSendResult:
+        if normalize_phone(to_phone) in self.allowlist:
+            return self.real.send(to_phone, body, reference)
+        return self.mock.send(to_phone, body, reference)
+
+    def parse_inbound(self, headers: dict, raw_body: bytes, url: str, query: dict) -> list[InboundSms]:
+        try:
+            return self.real.parse_inbound(headers, raw_body, url, query)
+        except WebhookSignatureError:
+            return self.mock.parse_inbound(headers, raw_body, url, query)
+
+    def __getattr__(self, attribute: str) -> object:
+        return getattr(self.real, attribute)
+
+
+def parse_allowlist(raw: str | None) -> set[str]:
+    return {phone for phone in (normalize_phone(part.strip()) for part in (raw or "").split(",")) if phone}
+
+
 def get_provider() -> SmsProvider:
     name = os.environ.get("SMS_PROVIDER", "mock").lower()
+    real: SmsProvider
     if name == "twilio":
-        return TwilioSmsProvider()
-    if name == "acs":
-        return AcsSmsProvider()
-    return MockSmsProvider()
+        real = TwilioSmsProvider()
+    elif name == "acs":
+        real = AcsSmsProvider()
+    else:
+        return MockSmsProvider()
+    allowlist = parse_allowlist(os.environ.get("SMS_REAL_ALLOWLIST"))
+    if allowlist:
+        return AllowlistSmsProvider(real, MockSmsProvider(), allowlist)
+    return real

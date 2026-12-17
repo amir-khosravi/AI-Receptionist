@@ -12,7 +12,7 @@ param location string = resourceGroup().location
 param tags object = {}
 
 @description('prod turns on purge protection and the 90-day soft-delete window')
-@allowed(['dev', 'prod'])
+@allowed(['demo', 'dev', 'prod'])
 param environmentType string
 
 @description('Principal id of the Function App identity: gets Key Vault Secrets User (read only)')

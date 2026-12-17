@@ -1,9 +1,11 @@
-# Provision and deploy one environment with azd. Called by deploy.yml for dev, then prod.
+# Provision and deploy one environment with azd. Called by deploy.yml for demo, or dev then prod.
 #
 # Each GitHub environment (dev, prod) holds its own settings, so the same steps reach
 # different subscriptions or service principals:
 #   variables: AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, GRAPH_CLIENT_ID (optional)
+#   variables: TWILIO_ACCOUNT_SID, TWILIO_FROM_NUMBER, SMS_PROVIDER (optional; real texts)
 #   secrets:   ALERT_EMAIL (optional; an address is personal data, so it is not a variable)
+#              SMS_REAL_ALLOWLIST (optional; the only numbers that get real texts in demo mode)
 # Non-secret settings come from infra/env/<environment>.env in the repository.
 # Provider secrets are never here: they live in Key Vault (docs/adr/0007-key-vault-references.md).
 name: azd environment
@@ -12,9 +14,14 @@ on:
   workflow_call:
     inputs:
       environment:
-        description: dev or prod
+        description: demo, dev or prod
         required: true
         type: string
+      chat_image:
+        description: Chat API image pinned by digest (from deploy.yml)
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -35,6 +42,11 @@ jobs:
       AZURE_PRINCIPAL_TYPE: ServicePrincipal
       GRAPH_CLIENT_ID: ${{ vars.GRAPH_CLIENT_ID }}
       ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+      SMS_REAL_ALLOWLIST: ${{ secrets.SMS_REAL_ALLOWLIST }}
+      TWILIO_ACCOUNT_SID: ${{ vars.TWILIO_ACCOUNT_SID }}
+      TWILIO_FROM_NUMBER: ${{ vars.TWILIO_FROM_NUMBER }}
+      SMS_PROVIDER_OVERRIDE: ${{ vars.SMS_PROVIDER }}
+      CHAT_IMAGE: ${{ inputs.chat_image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,6 +91,11 @@ jobs:
           azd env set AZURE_PRINCIPAL_TYPE "$AZURE_PRINCIPAL_TYPE"
           if [ -n "$GRAPH_CLIENT_ID" ]; then azd env set GRAPH_CLIENT_ID "$GRAPH_CLIENT_ID"; fi
           if [ -n "$ALERT_EMAIL" ]; then azd env set ALERT_EMAIL "$ALERT_EMAIL"; fi
+          if [ -n "$CHAT_IMAGE" ]; then azd env set CHAT_IMAGE "$CHAT_IMAGE"; fi
+          if [ -n "$SMS_REAL_ALLOWLIST" ]; then azd env set SMS_REAL_ALLOWLIST "$SMS_REAL_ALLOWLIST"; fi
+          if [ -n "$SMS_PROVIDER_OVERRIDE" ]; then azd env set SMS_PROVIDER "$SMS_PROVIDER_OVERRIDE"; fi
+          if [ -n "$TWILIO_ACCOUNT_SID" ]; then azd env set TWILIO_ACCOUNT_SID "$TWILIO_ACCOUNT_SID"; fi
+          if [ -n "$TWILIO_FROM_NUMBER" ]; then azd env set TWILIO_FROM_NUMBER "$TWILIO_FROM_NUMBER"; fi
 
       # What-if first, so the log shows every resource change before it happens.
       - name: Preview infrastructure changes

@@ -40,7 +40,7 @@ None is a secret.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `CHAT_ENVIRONMENT` | `local` | `local`, `dev` or `prod`. Outside `local`, Redis and the real agent are required and the test page is off. |
+| `CHAT_ENVIRONMENT` | `local` | `local`, `demo`, `dev` or `prod`. Outside `local`, Redis and the real agent are required and the test page is off. |
 | `CHAT_AGENT` | `foundry` | `foundry` or `fake` (local only). |
 | `CHAT_FOUNDRY_PROJECT_ENDPOINT` | | Required for `foundry`. |
 | `CHAT_AGENT_NAME` | `Plumbing-Service-Coordinator` | Published agent name. |
@@ -48,6 +48,7 @@ None is a secret.
 | `CHAT_ALLOWED_ORIGINS` | | Comma-separated browser origins (the client's website) for CORS. |
 | `CHAT_BUSINESS_TIMEZONE` | `America/Toronto` | Date context sent with every turn. |
 | `CHAT_RATE_LIMIT_MESSAGES` / `CHAT_RATE_LIMIT_WINDOW_SECONDS` | `20` / `300` | Per session and per client address. |
+| `CHAT_DAILY_TURN_LIMIT` | `0` | Agent turns per UTC day across all clients; `0` is off. The public demo uses 100. |
 | `CHAT_SESSION_TTL_SECONDS` | `86400` | Idle time before a conversation is forgotten. |
 | `CHAT_AGENT_TIMEOUT_SECONDS` | `60` | Upper bound on one agent call. |
 | `CHAT_TEST_CLIENT_DIR` | | Serves `index.html` from this folder at `/` (local only). |
