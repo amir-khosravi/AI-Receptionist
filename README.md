@@ -7,6 +7,8 @@
 **An AI receptionist for service businesses that actually books the job.**
 Website chat → safety check → live technician calendars → SMS to the technician → customer confirms → appointment lands in Outlook. Fully asynchronous, fully audited, zero customer sign-in.
 
+[![CI](https://github.com/amir-khosravi/AI-Receptionist/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/amir-khosravi/AI-Receptionist/actions/workflows/ci.yml)
+[![Security](https://github.com/amir-khosravi/AI-Receptionist/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/amir-khosravi/AI-Receptionist/actions/workflows/security.yml)
 [![Azure Functions](https://img.shields.io/badge/Azure%20Functions-Flex%20Consumption-0078D4?logo=azurefunctions&logoColor=white)](https://learn.microsoft.com/azure/azure-functions/)
 [![Microsoft Foundry](https://img.shields.io/badge/Microsoft%20Foundry-Agent%20Service-5E5CE6?logo=microsoft&logoColor=white)](https://learn.microsoft.com/azure/ai-foundry/)
 [![MCP](https://img.shields.io/badge/MCP-10%20tools-111)](#the-mcp-tools)
@@ -188,7 +190,8 @@ Dependencies live in `pyproject.toml` and are pinned in `uv.lock`; `backend/requ
 
 | Layer | Command | Covers |
 |---|---|---|
-| Unit (38) | `uv run pytest` | validation, state machine, matching, OFF/SICK/VACATION exclusion, ON_CALL fallback, Toronto DST, duplicate webhooks, decline / timeout / fallback, confirmation, Graph failure, concurrency, secure lookup, injection, provider signatures |
+| Unit | `uv run pytest` | validation, state machine, matching, OFF/SICK/VACATION exclusion, ON_CALL fallback, Toronto DST, duplicate webhooks, decline / timeout / fallback, confirmation, Graph failure, concurrency, secure lookup, injection, provider signatures |
+| Storage contract | `AZURITE_CONNECTION_STRING=UseDevelopmentStorage=true uv run pytest -m integration` | the in-memory store and real Table Storage (Azurite) behave the same; runs in CI on every pull request |
 | Deployed workflow | `uv run scripts/e2e/mcp_workflow.py` | MCP → queues → signed webhook → status → Outlook event |
 | Full conversation | `uv run scripts/e2e/conversation.py` | the transcript above, through the real agent |
 | Live SMS (hybrid) | `uv run scripts/e2e/twilio_hybrid.py` | one real Twilio SMS + real delivery callback; simulated carrier step; 403 on bad signature; idempotent duplicates |
@@ -201,7 +204,8 @@ The `scripts/e2e/` checks call live Azure (and the hybrid one sends a real SMS),
 backend/     Azure Functions app: function_app.py (triggers) + receptionist/ (workflow, store, graph, sms, matching, replies) + tests/
 agent/       Foundry agent definition: instructions.md (the prompt) and agent-version.json (published version)
 web/         website integration contract + standalone chat widget / test backend
-infra/       Bicep for azd (Function App, storage, identity, monitoring & alerts)
+infra/       Bicep for azd (Function App, storage, identity, Key Vault, Foundry, monitoring & alerts) + env/ dev and prod settings
+.github/     CI, security scanning and OIDC deploy workflows (dev, then approved prod)
 scripts/     operator tooling (Outlook authorization, Foundry connection, Twilio) and e2e/ live checks
 docs/        operations runbook, architecture decision records (adr/), hero animation
 ```
@@ -211,6 +215,6 @@ docs/        operations runbook, architecture decision records (adr/), hero anim
 - [ ] Customer‑side SMS OTP as the second factor (after a real SMS number is live)
 - [x] Customer self‑service cancel / reschedule tool
 - [ ] Customer can confirm a proposed time by replying to the SMS
-- [ ] Key Vault references for provider secrets
+- [x] Key Vault references for provider secrets
 - [ ] RAG over pricing, warranty and FAQ policies
 - [ ] Multi‑tenant onboarding (one deployment, many businesses)

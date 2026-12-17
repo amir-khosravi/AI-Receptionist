@@ -57,7 +57,7 @@ var baseAppSettings = {
 
   // Application Insights settings are always included
   APPLICATIONINSIGHTS_AUTHENTICATION_STRING: applicationInsightsIdentity
-  APPLICATIONINSIGHTS_CONNECTION_STRING: applicationInsights.properties.ConnectionString
+  APPLICATIONINSIGHTS_CONNECTION_STRING: applicationInsights.?properties.ConnectionString ?? ''
 }
 
 // Dynamically build storage endpoint settings based on feature flags
@@ -101,6 +101,8 @@ module api 'br/public:avm/res/web/site:0.21.0' = {
     location: location
     tags: union(tags, { 'azd-service-name': serviceName })
     serverFarmResourceId: appServicePlanId
+    // Key Vault references in app settings are resolved with the user-assigned identity
+    keyVaultAccessIdentityResourceId: identityType == 'UserAssigned' ? identityId : null
     managedIdentities: {
       systemAssigned: identityType == 'SystemAssigned'
       userAssignedResourceIds: [

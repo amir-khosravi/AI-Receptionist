@@ -1,8 +1,29 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
 
 name: ai-receptionist
+
 services:
   api:
     project: ./backend
     language: python
     host: function
+
+# One command builds the whole system: `azd up` = provision (Bicep) + deploy (code) + these hooks.
+# Hooks run with the azd environment (Bicep outputs included) as environment variables.
+hooks:
+  # Creates the SMS webhook secret in Key Vault if the environment has none yet.
+  postprovision:
+    posix:
+      shell: sh
+      run: uv run --frozen scripts/hooks/postprovision.py
+    windows:
+      shell: pwsh
+      run: uv run --frozen scripts/hooks/postprovision.py
+  # Connects Foundry to the deployed MCP server and publishes the agent version.
+  postdeploy:
+    posix:
+      shell: sh
+      run: uv run --frozen scripts/hooks/postdeploy.py
+    windows:
+      shell: pwsh
+      run: uv run --frozen scripts/hooks/postdeploy.py
