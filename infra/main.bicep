@@ -2,8 +2,12 @@ targetScope = 'subscription'
 
 @minLength(1)
 @maxLength(64)
-@description('Name of the the environment which is used to generate a short unique hash used in all resources.')
+@description('Name of the environment which is used to generate a short unique hash used in all resources.')
 param environmentName string
+
+@description('dev or prod. Sizes, retention, purge protection, alert severity and deployer data access follow from it (see infra/env/*.env).')
+@allowed(['dev', 'prod'])
+param environmentType string = 'dev'
 
 @description('References application or service contact information from a Service or Asset Management database')
 param serviceManagementReference string = ''
@@ -21,9 +25,38 @@ param graphClientId string = ''
 @allowed(['mock', 'twilio', 'acs'])
 param smsProvider string = 'mock'
 
-@description('Shared secret that signs inbound SMS webhooks (mock HMAC / ACS Event Grid key). Never logged.')
+@description('Shared secret that signs inbound SMS webhooks (mock HMAC / ACS Event Grid key). Written to Key Vault when set; leave empty on redeploys to keep the stored value. Never logged.')
 @secure()
 param smsWebhookSecret string = ''
+
+@description('Twilio auth token. Written to Key Vault when set; leave empty on redeploys to keep the stored value.')
+@secure()
+param twilioAuthToken string = ''
+
+@description('Twilio account SID (not a secret)')
+param twilioAccountSid string = ''
+
+@description('Twilio sending number in E.164 (not a secret)')
+param twilioFromNumber string = ''
+
+@description('Public https base URL that provider webhook signatures are computed over (optional)')
+param publicBaseUrl string = ''
+
+@description('Email address for alerts. Empty skips the alert rules (for throwaway environments).')
+param alertEmail string = ''
+
+@description('Create the Foundry account, project and model deployment. false keeps an existing Foundry project managed outside this template.')
+param foundryEnabled bool = true
+
+@description('Region for Foundry. Model availability differs by region, so it is separate from the Function App region.')
+param foundryLocation string = 'eastus2'
+
+@description('Model the agent runs on; the deployment is named after it')
+param foundryModelName string = 'gpt-5-mini'
+param foundryModelVersion string = '2025-08-07'
+
+@description('Model capacity in thousands of tokens per minute')
+param foundryModelCapacity int = 50
 
 @description('Minutes a technician has to answer an SMS request before the next technician is tried')
 param technicianReplyTimeoutMinutes int = 30
@@ -104,12 +137,20 @@ param logAnalyticsName string = ''
 param resourceGroupName string = ''
 param storageAccountName string = ''
 param vNetName string = ''
-@description('Id of the user identity to be used for testing and debugging. This is not required in production. Leave empty if not needed.')
+@description('Object id of the deployer: a person running azd locally, or the CI service principal. Gets the data-plane roles needed to publish the agent, plus storage and Key Vault access in dev only.')
 param principalId string = deployer().objectId
+
+@description('Type of principalId. CI sets ServicePrincipal.')
+@allowed(['User', 'ServicePrincipal'])
+param principalType string = 'User'
 
 var abbrs = loadJsonContent('./abbreviations.json')
 var resourceToken = toLower(uniqueString(subscription().id, environmentName, location))
-var tags = { 'azd-env-name': environmentName }
+var tags = { 'azd-env-name': environmentName, environment: environmentType }
+var isProd = environmentType == 'prod'
+var keyVaultName = '${abbrs.keyVaultVaults}${resourceToken}'
+// Key Vault reference syntax; the platform resolves it with the app identity (keyVaultReferenceIdentity).
+var kvRef = '@Microsoft.KeyVault(VaultName=${keyVaultName};SecretName='
 var functionAppName = !empty(apiServiceName) ? apiServiceName : '${abbrs.webSitesFunctions}api-${resourceToken}'
 var deploymentStorageContainerName = 'app-package-${take(functionAppName, 32)}-${take(toLower(uniqueString(functionAppName, resourceToken)), 7)}'
 
@@ -158,7 +199,7 @@ module api './app/api.bicep' = {
     name: functionAppName
     location: location
     tags: tags
-    applicationInsightsName: monitoring.outputs.name
+    applicationInsightsName: appInsights.outputs.name
     appServicePlanId: appServicePlan.outputs.resourceId
     runtimeName: 'python'
     runtimeVersion: '3.13'
@@ -169,11 +210,20 @@ module api './app/api.bicep' = {
     deploymentStorageContainerName: deploymentStorageContainerName
     identityId: apiUserAssignedIdentity.outputs.resourceId
     identityClientId: apiUserAssignedIdentity.outputs.clientId
+    maximumInstanceCount: isProd ? 40 : 10
     appSettings: union(
       !empty(graphClientId) ? { GRAPH_CLIENT_ID: graphClientId } : {},
-      !empty(smsWebhookSecret) ? { SMS_WEBHOOK_SECRET: smsWebhookSecret } : {},
+      !empty(publicBaseUrl) ? { PUBLIC_BASE_URL: publicBaseUrl } : {},
+      smsProvider == 'twilio'
+        ? {
+            TWILIO_ACCOUNT_SID: twilioAccountSid
+            TWILIO_FROM_NUMBER: twilioFromNumber
+            TWILIO_AUTH_TOKEN: '${kvRef}twilio-auth-token)'
+          }
+        : {},
       !empty(ownerAlertPhone) ? { OWNER_ALERT_PHONE: ownerAlertPhone } : {},
       {
+        SMS_WEBHOOK_SECRET: '${kvRef}sms-webhook-secret)'
         SMS_PROVIDER: smsProvider
         TECHNICIAN_REPLY_TIMEOUT_MINUTES: string(technicianReplyTimeoutMinutes)
         MAX_TECHNICIAN_ATTEMPTS: string(maxTechnicianAttempts)
@@ -184,7 +234,7 @@ module api './app/api.bicep' = {
         BRAND_NAME: brandName
       }
     )
-    virtualNetworkSubnetId: vnetEnabled ? serviceVirtualNetwork.outputs.appSubnetID : ''
+    virtualNetworkSubnetId: serviceVirtualNetwork.?outputs.appSubnetID ?? ''
     // Authorization parameters
     authClientId: entraApp.outputs.applicationId
     authIdentifierUri: entraApp.outputs.identifierUri
@@ -193,6 +243,26 @@ module api './app/api.bicep' = {
     delegatedPermissions: delegatedPermissions
     preAuthorizedClientIds: preAuthorizedClientIdsArray
     unauthenticatedClientAction: unauthenticatedClientAction
+  }
+  dependsOn: [keyVault] // the Key Vault reader role must exist before the app resolves its references
+}
+
+// Provider secrets, read by the Function App through Key Vault references
+module keyVault 'app/keyvault.bicep' = {
+  name: 'keyVault'
+  scope: rg
+  params: {
+    name: keyVaultName
+    location: location
+    tags: tags
+    environmentType: environmentType
+    readerPrincipalId: apiUserAssignedIdentity.outputs.principalId
+    officerPrincipalId: principalId // the postprovision hook creates a missing webhook secret
+    officerPrincipalType: principalType
+    secrets: {
+      'sms-webhook-secret': smsWebhookSecret
+      'twilio-auth-token': twilioAuthToken
+    }
   }
 }
 
@@ -244,7 +314,7 @@ var storageEndpointConfig = {
   enableQueue: true  // Required for Durable Functions and MCP trigger
   enableTable: true  // Nexroza service-request store (Azure Table Storage)
   enableFiles: false   // Not required, used in legacy scenarios
-  allowUserIdentityPrincipal: true   // Allow interactive user identity to access for testing and debugging
+  allowUserIdentityPrincipal: !isProd // the deployer may read and write data in dev only; prod data is reached through the app
 }
 
 // Consolidated Role Assignments
@@ -253,9 +323,10 @@ module rbac 'app/rbac.bicep' = {
   scope: rg
   params: {
     storageAccountName: storage.outputs.name
-    appInsightsName: monitoring.outputs.name
+    appInsightsName: appInsights.outputs.name
     managedIdentityPrincipalId: apiUserAssignedIdentity.outputs.principalId
     userIdentityPrincipalId: principalId
+    userIdentityPrincipalType: principalType
     enableBlob: storageEndpointConfig.enableBlob
     enableQueue: storageEndpointConfig.enableQueue
     enableTable: storageEndpointConfig.enableTable
@@ -281,7 +352,7 @@ module storagePrivateEndpoint 'app/storage-PrivateEndpoint.bicep' = if (vnetEnab
     location: location
     tags: tags
     virtualNetworkName: !empty(vNetName) ? vNetName : '${abbrs.networkVirtualNetworks}${resourceToken}'
-    subnetName: vnetEnabled ? serviceVirtualNetwork.outputs.peSubnetName : '' // Keep conditional check for safety, though module won't run if !vnetEnabled
+    subnetName: serviceVirtualNetwork!.outputs.peSubnetName // the module only runs when vnetEnabled
     resourceName: storage.outputs.name
     enableBlob: storageEndpointConfig.enableBlob
     enableQueue: storageEndpointConfig.enableQueue
@@ -297,11 +368,11 @@ module logAnalytics 'br/public:avm/res/operational-insights/workspace:0.11.1' = 
     name: !empty(logAnalyticsName) ? logAnalyticsName : '${abbrs.operationalInsightsWorkspaces}${resourceToken}'
     location: location
     tags: tags
-    dataRetention: 30
+    dataRetention: isProd ? 90 : 30
   }
 }
 
-module monitoring 'br/public:avm/res/insights/component:0.6.0' = {
+module appInsights 'br/public:avm/res/insights/component:0.6.0' = {
   name: '${uniqueString(deployment().name, location)}-appinsights'
   scope: rg
   params: {
@@ -313,9 +384,43 @@ module monitoring 'br/public:avm/res/insights/component:0.6.0' = {
   }
 }
 
+// Alert rules and the email action group (infra/monitoring.bicep), deployed with the app
+module alerts 'monitoring.bicep' = if (!empty(alertEmail)) {
+  name: 'alerts'
+  scope: rg
+  params: {
+    alertEmail: alertEmail
+    appInsightsName: appInsights.outputs.name
+    environmentName: environmentName
+    environmentType: environmentType
+    location: location
+    tags: tags
+  }
+}
+
+// Microsoft Foundry account, project and model deployment for the agent
+module foundry 'app/foundry.bicep' = if (foundryEnabled) {
+  name: 'foundry'
+  scope: rg
+  params: {
+    accountName: '${abbrs.cognitiveServicesAccounts}${resourceToken}'
+    projectName: 'receptionist'
+    location: foundryLocation
+    tags: tags
+    modelName: foundryModelName
+    modelVersion: foundryModelVersion
+    modelCapacity: foundryModelCapacity
+    deployerPrincipalId: principalId
+    deployerPrincipalType: principalType
+  }
+}
+
 // App outputs
-output APPLICATIONINSIGHTS_CONNECTION_STRING string = monitoring.outputs.connectionString
+output APPLICATIONINSIGHTS_CONNECTION_STRING string = appInsights.outputs.connectionString
 output AZURE_LOCATION string = location
+output AZURE_RESOURCE_GROUP string = rg.name
+output AZURE_ENV_TYPE string = environmentType
+output AZURE_KEY_VAULT_NAME string = keyVault.outputs.name
 output AZURE_TENANT_ID string = tenant().tenantId
 output SERVICE_API_NAME string = api.outputs.SERVICE_API_NAME
 output SERVICE_API_DEFAULT_HOSTNAME string = api.outputs.SERVICE_MCP_DEFAULT_HOSTNAME
@@ -337,3 +442,9 @@ output PRE_AUTHORIZED_CLIENT_IDS string = preAuthorizedClientIds
 // Entra App redirect URI outputs
 output CONFIGURED_REDIRECT_URIS array = entraApp.outputs.configuredRedirectUris
 output AUTH_REDIRECT_URI string = entraApp.outputs.authRedirectUri
+
+// Foundry outputs (read by the azd postdeploy hook; empty when foundryEnabled is false)
+output FOUNDRY_ACCOUNT_NAME string = foundry.?outputs.accountName ?? ''
+output FOUNDRY_PROJECT_NAME string = foundry.?outputs.projectName ?? ''
+output FOUNDRY_PROJECT_ENDPOINT string = foundry.?outputs.projectEndpoint ?? ''
+output FOUNDRY_MODEL_DEPLOYMENT string = foundry.?outputs.modelDeploymentName ?? ''

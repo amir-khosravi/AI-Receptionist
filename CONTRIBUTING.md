@@ -9,7 +9,8 @@ demo client, not the product name.
 - `backend/`      Azure Functions app: triggers in `function_app.py`, domain in `receptionist/`, unit tests in `tests/`
 - `agent/`        agent prompt (`instructions.md`, single source) and the published version JSON
 - `web/`          website integration contract and the standalone chat test client
-- `infra/`        Bicep for azd (`azure.yaml` is at the repo root)
+- `infra/`        Bicep for azd (`azure.yaml` is at the repo root, with the postprovision/postdeploy hooks); `infra/env/*.env` are the dev/prod settings
+- `.github/workflows/` CI (`ci.yml`), security scans (`security.yml`), OIDC deploy dev then approved prod (`deploy.yml`)
 - `scripts/`      operator tooling; `scripts/e2e/` are live checks against Azure, never unit tests
 - `docs/`         `OPERATIONS.md` runbook, `adr/` one record per decision
 
@@ -19,7 +20,8 @@ demo client, not the product name.
 - `uv run ruff check . && uv run ruff format --check .`
 - `uv run mypy`
 - `uv run pre-commit run --all-files` — everything the commit hook runs
-- `az bicep build --file infra/main.bicep`
+- `az bicep build --file infra/main.bicep` and `az bicep lint --file infra/main.bicep` (CI fails on any warning)
+- `AZURITE_CONNECTION_STRING=UseDevelopmentStorage=true uv run pytest -m integration` — store contract tests against Azurite
 
 ## Rules
 - The model proposes, the server decides: every state change and identity check lives in code, never only in the prompt.
@@ -35,3 +37,5 @@ demo client, not the product name.
 - Write PRs, commits and ADRs for an engineer reviewing the change: neutral, specific, no references to chat sessions or personal notes.
 - Commit as `Amir Khosravi <162892433+amir-khosravi@users.noreply.github.com>`; never rewrite history already on `main`.
 - Ask before deploying to Azure, sending a real SMS or anything that costs money.
+- Secrets live in Key Vault and reach the app through Key Vault references; never in app settings, GitHub or `infra/env/*.env`.
+- Pin third-party GitHub Actions to a full commit SHA with the version in a comment.
