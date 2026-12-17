@@ -131,6 +131,8 @@ celerybeat.pid
 .env
 .venv
 env/
+# ...except the reviewed, non-secret azd settings per environment
+!infra/env/
 venv/
 ENV/
 env.bak/

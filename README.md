@@ -206,7 +206,7 @@ backend/     Azure Functions app: function_app.py (triggers) + receptionist/ (wo
 agent/       Foundry agent definition: instructions.md (the prompt) and agent-version.json (published version)
 chat-api/    web chat backend (FastAPI, container): sessions and rate limits in Redis, JSON and streaming routes
 web/         website integration contract + standalone chat test page
-infra/       Bicep for azd (Function App, storage, identity, Key Vault, Foundry, monitoring & alerts) + env/ dev and prod settings
+infra/       Bicep for azd (Function App, storage, identity, Key Vault, Foundry, chat API on Container Apps, Redis, monitoring & alerts) + env/ dev and prod settings
 .github/     CI, security scanning and OIDC deploy workflows (dev, then approved prod)
 scripts/     operator tooling (Outlook authorization, Foundry connection, Twilio) and e2e/ live checks
 docs/        operations runbook, architecture decision records (adr/), hero animation
