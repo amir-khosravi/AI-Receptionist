@@ -5,15 +5,18 @@ MCP tools (called by the Microsoft Foundry agent, protected by the
 
     list_technician_calendars, get_technician_work_status,
     create_service_request, find_matching_technicians, check_availability,
-    send_technician_request, get_service_request_status, confirm_booking
+    send_technician_request, get_service_request_status, confirm_booking,
+    cancel_booking, reschedule_booking
 
 Async plumbing:
 
     POST /api/sms/inbound      provider webhook (signature-validated) -> queue
-    queue sms-outbound         sends the technician SMS (idempotent per attempt)
+    queue sms-outbound         sends technician offers and notices, customer and owner notices (idempotent per attempt)
     queue sms-inbound          interprets/correlates replies (idempotent per message)
-    *-poison queues            logged as POISON_MESSAGE and the request is failed
-    timer expire_requests      technician timeout -> next technician; hold expiry
+    queue calendar-ops         retried calendar clean-up: delete a released hold or a cancelled booking
+    sms-*-poison queues        logged as POISON_MESSAGE and the open request is failed (never a booking)
+    calendar-ops-poison        logged as CALENDAR_CLEANUP_FAILED for the operator
+    timer expire_requests      technician timeout -> next technician; hold expiry; stale confirm leases
     timer outlook_heartbeat    Outlook authorization health
 
 The owner's delegated Graph token is refreshed silently from blob storage
@@ -37,7 +40,7 @@ from receptionist.seed import seed as seed_data
 from receptionist.sms import InboundSms, WebhookSignatureError, get_provider
 from receptionist.store import TableStore
 from receptionist.util import iso_utc, mask_id, redact_phone
-from receptionist.workflow import INBOUND_QUEUE, OUTBOUND_QUEUE, Queue, Workflow, azure_queue_sender
+from receptionist.workflow import CALENDAR_QUEUE, INBOUND_QUEUE, OUTBOUND_QUEUE, Queue, Workflow, azure_queue_sender
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.FUNCTION)
 logger = logging.getLogger("receptionist.app")
@@ -343,6 +346,59 @@ def confirm_booking(tracking_reference: str, callback_phone: str, customer_accep
     )
 
 
+@app.mcp_tool()
+@app.mcp_tool_property(
+    arg_name="tracking_reference", description="The customer's tracking reference (NX-...).", is_required=True
+)
+@app.mcp_tool_property(
+    arg_name="callback_phone", description="The callback phone given for the request (verification).", is_required=True
+)
+def cancel_booking(tracking_reference: str, callback_phone: str) -> str:
+    """Cancel the customer's request or confirmed booking. Removes the calendar entry and tells the technician. Call only after the customer explicitly asks to cancel and confirms."""
+    correlation_id = str(uuid.uuid4())
+    return _tool_result(lambda: workflow().cancel_booking(tracking_reference, callback_phone), correlation_id)
+
+
+@app.mcp_tool()
+@app.mcp_tool_property(
+    arg_name="tracking_reference", description="The customer's tracking reference (NX-...).", is_required=True
+)
+@app.mcp_tool_property(
+    arg_name="callback_phone", description="The callback phone given for the request (verification).", is_required=True
+)
+@app.mcp_tool_property(
+    arg_name="preferred_date", description="New service date YYYY-MM-DD (Toronto).", is_required=True
+)
+@app.mcp_tool_property(
+    arg_name="preferred_time_from",
+    description="New earliest time HH:MM 24h Toronto (default 08:00).",
+    is_required=False,
+)
+@app.mcp_tool_property(
+    arg_name="preferred_time_to", description="New latest time HH:MM 24h Toronto (default 20:00).", is_required=False
+)
+def reschedule_booking(
+    tracking_reference: str,
+    callback_phone: str,
+    preferred_date: str,
+    preferred_time_from: str = "",
+    preferred_time_to: str = "",
+) -> str:
+    """Move the customer's request or confirmed booking to a new date/time window. If no technician can do the new window it returns no_availability and the current booking is unchanged; otherwise the old time is released and a technician is asked by SMS (status awaiting_technician)."""
+    correlation_id = str(uuid.uuid4())
+    return _tool_result(
+        lambda: workflow().reschedule_booking(
+            tracking_reference,
+            callback_phone,
+            preferred_date,
+            preferred_time_from or None,
+            preferred_time_to or None,
+            correlation_id,
+        ),
+        correlation_id,
+    )
+
+
 # --------------------------------------------------------------------------- #
 # SMS webhook (provider -> queue) and queue handlers
 # --------------------------------------------------------------------------- #
@@ -456,11 +512,7 @@ def _poison(queue_name: str, msg: func.QueueMessage) -> None:
     )
     if request_id:
         try:
-            wf = workflow()
-            entity = wf.store.get("ServiceRequests", "request", request_id)
-            if entity and entity["status"] not in m.TERMINAL_STATES:
-                wf._transition(entity, m.FAILED, "poison_message", {"queue": queue_name, "message_id": msg.id})
-                logger.warning("SERVICE_REQUEST_FAILED request=%s reason=poison_message", request_id[-8:])
+            workflow().fail_request(request_id, "poison_message", {"queue": queue_name, "message_id": msg.id})
         except Exception:
             logger.exception("Poison handling failed for request=%s", request_id[-8:])
 
@@ -475,12 +527,30 @@ def poison_sms_inbound(msg: func.QueueMessage) -> None:
     _poison(f"{INBOUND_QUEUE}-poison", msg)
 
 
+@app.queue_trigger(arg_name="msg", queue_name=CALENDAR_QUEUE, connection="AzureWebJobsStorage")
+def process_calendar_ops(msg: func.QueueMessage) -> None:
+    payload = json.loads(msg.get_body().decode("utf-8"))
+    workflow().process_calendar_op(payload)
+
+
+@app.queue_trigger(arg_name="msg", queue_name=f"{CALENDAR_QUEUE}-poison", connection="AzureWebJobsStorage")
+def poison_calendar_ops(msg: func.QueueMessage) -> None:
+    """A calendar entry that should be gone is still there. The request itself is fine,
+    so it is not failed: the operator removes the event by hand (see the runbook)."""
+    body = msg.get_body().decode("utf-8", errors="replace")
+    request_id = ""
+    with contextlib.suppress(ValueError, AttributeError):
+        request_id = str(json.loads(body).get("request_id", ""))
+    logger.error("CALENDAR_CLEANUP_FAILED request=%s message_id=%s", request_id[-8:], msg.id)
+
+
 # --------------------------------------------------------------------------- #
 # Timers
 # --------------------------------------------------------------------------- #
 
 
-@app.timer_trigger(schedule="0 */5 * * * *", arg_name="timer", run_on_startup=False, use_monitor=True)
+# Every minute: an emergency reply deadline is 5 minutes, so a 5-minute sweep could double it.
+@app.timer_trigger(schedule="0 * * * * *", arg_name="timer", run_on_startup=False, use_monitor=True)
 def expire_requests(timer: func.TimerRequest) -> None:
     result = workflow().expire_requests()
     if result["expired"]:

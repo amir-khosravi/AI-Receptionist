@@ -10,7 +10,8 @@ import contextlib
 import logging
 import os
 import re
-from datetime import datetime
+from collections.abc import Collection
+from datetime import datetime, timedelta
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -137,19 +138,25 @@ class GraphClient:
 
     # -- requests -------------------------------------------------------------
     def _request(self, method: str, path: str, correlation_id: str, params=None, json_body=None) -> dict:
-        response = self.session.request(
-            method,
-            f"{GRAPH_BASE_URL}{path}",
-            headers={
-                "Authorization": f"Bearer {self.access_token()}",
-                "Accept": "application/json",
-                "client-request-id": correlation_id,
-                "Prefer": f'outlook.timezone="{TORONTO_TZ_NAME}"',
-            },
-            params=params,
-            json=json_body,
-            timeout=30,
-        )
+        try:
+            response = self.session.request(
+                method,
+                f"{GRAPH_BASE_URL}{path}",
+                headers={
+                    "Authorization": f"Bearer {self.access_token()}",
+                    "Accept": "application/json",
+                    "client-request-id": correlation_id,
+                    "Prefer": f'outlook.timezone="{TORONTO_TZ_NAME}"',
+                },
+                params=params,
+                json=json_body,
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            # A timeout here does not mean the write failed: callers that create events pass a
+            # transactionId so the retry is safe (see Workflow._ensure_event).
+            logger.error("Graph request failed: method=%s path=%s error=%s", method, path, type(exc).__name__)
+            raise GraphError(0, "network_error", type(exc).__name__) from exc
         if response.ok:
             return response.json() if response.content else {}
         try:
@@ -176,8 +183,19 @@ class GraphClient:
     def post(self, path: str, correlation_id: str, json_body: dict) -> dict:
         return self._request("POST", path, correlation_id, json_body=json_body)
 
+    def patch(self, path: str, correlation_id: str, json_body: dict) -> dict:
+        return self._request("PATCH", path, correlation_id, json_body=json_body)
+
     def delete_event(self, event_id: str, correlation_id: str) -> None:
-        self._request("DELETE", f"/me/events/{quote(event_id, safe='')}", correlation_id)
+        try:
+            self._request("DELETE", f"/me/events/{quote(event_id, safe='')}", correlation_id)
+        except GraphError as exc:
+            if exc.status_code != 404:  # already gone is what we wanted
+                raise
+
+    def update_event(self, event_id: str, changes: dict, correlation_id: str) -> dict:
+        """PATCH an event (idempotent: the same changes twice give the same event)."""
+        return self.patch(f"/me/events/{quote(event_id, safe='')}", correlation_id, changes)
 
     # -- calendars --------------------------------------------------------------
     def calendar_map(self, correlation_id: str) -> dict[str, str]:
@@ -191,7 +209,7 @@ class GraphClient:
             {
                 "startDateTime": start.isoformat(),
                 "endDateTime": end.isoformat(),
-                "$select": "id,subject,start,end,isAllDay,showAs",
+                "$select": "id,subject,start,end,isAllDay,showAs,transactionId,createdDateTime",
                 "$top": "100",
             },
         )
@@ -206,8 +224,12 @@ class GraphClient:
         end: datetime,
         correlation_id: str,
         location: str | None = None,
+        show_as: str = "busy",
+        transaction_id: str | None = None,
     ) -> dict:
-        payload = {
+        """Create an event. ``transaction_id`` makes a retried create safe: Graph uses it to
+        recognise a repeat of the same POST instead of writing a second event."""
+        payload: dict = {
             "subject": subject,
             "body": {"contentType": "text", "content": body_text},
             "start": {
@@ -218,10 +240,12 @@ class GraphClient:
                 "dateTime": end.astimezone(TORONTO_TZ).replace(tzinfo=None).isoformat(),
                 "timeZone": TORONTO_TZ_NAME,
             },
-            "showAs": "busy",
-            "isReminderOn": True,
+            "showAs": show_as,
+            "isReminderOn": show_as == "busy",
             "reminderMinutesBeforeStart": 60,
         }
+        if transaction_id:
+            payload["transactionId"] = transaction_id
         if location:
             payload["location"] = {"displayName": location}
         return self.post(f"/me/calendars/{quote(calendar_id, safe='')}/events", correlation_id, payload)
@@ -277,18 +301,43 @@ def status_from_events(events: list[dict]) -> tuple[str, list[str]]:
     return "WORKING", subjects
 
 
-def busy_in_window(events: list[dict], start: datetime, end: datetime) -> bool:
-    """True when a timed (non status, non all-day) event overlaps the window."""
-    for event in events:
-        if event.get("isAllDay"):
-            continue
-        if STATUS_PATTERN.match(str(event.get("subject") or "")):
-            continue
-        if str(event.get("showAs", "busy")).lower() == "free":
-            continue
-        if overlaps(event, start, end):
-            return True
-    return False
+def _blocking(event: dict, ignore_ids: Collection[str]) -> bool:
+    """A timed event that takes the technician's time (not a status marker, not free, not ours)."""
+    if event.get("id") and event["id"] in ignore_ids:
+        return False
+    if event.get("isAllDay"):
+        return False
+    if STATUS_PATTERN.match(str(event.get("subject") or "")):
+        return False
+    return str(event.get("showAs", "busy")).lower() != "free"
+
+
+def busy_in_window(events: list[dict], start: datetime, end: datetime, ignore_ids: Collection[str] = ()) -> bool:
+    """True when a timed (non status, non all-day) event overlaps the window.
+
+    ``ignore_ids`` leaves out our own tentative hold for this request, which must not
+    count as a conflict with itself."""
+    return any(_blocking(event, ignore_ids) and overlaps(event, start, end) for event in events)
+
+
+def blocking_overlaps(
+    events: list[dict], start: datetime, end: datetime, ignore_ids: Collection[str] = ()
+) -> list[dict]:
+    return [event for event in events if _blocking(event, ignore_ids) and overlaps(event, start, end)]
+
+
+def first_free_slot(
+    events: list[dict], window_start: datetime, window_end: datetime, duration: timedelta
+) -> datetime | None:
+    """Earliest start in [window_start, window_end - duration] with no blocking event, on a
+    15-minute grid. None when the window is fully booked."""
+    step = timedelta(minutes=15)
+    candidate = window_start
+    while candidate + duration <= window_end:
+        if not busy_in_window(events, candidate, candidate + duration):
+            return candidate
+        candidate += step
+    return None
 
 
 def day_status(graph: GraphClient, calendar_id: str, day, correlation_id: str) -> tuple[str, list[str], list[dict]]:
