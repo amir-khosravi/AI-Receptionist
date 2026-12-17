@@ -1,0 +1,7 @@
+# Allow-list: the chat API image needs the lock file and its own package, nothing else.
+*
+!pyproject.toml
+!uv.lock
+!chat-api/pyproject.toml
+!chat-api/chat_api/
+**/__pycache__

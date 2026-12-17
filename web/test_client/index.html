@@ -30,7 +30,7 @@
 <body>
 <div class="page">
   <h1>Nexroza Plumbing — chat widget test client</h1>
-  <p class="note">Reference implementation of <code>web/INTEGRATION.md</code>. The browser only talks to <code>/api/chat</code>; all credentials stay on the server.</p>
+  <p class="note">Reference implementation of <code>web/INTEGRATION.md</code>. The browser only talks to <code>/api/v1/chat</code>; all credentials stay on the server.</p>
 </div>
 
 <button id="launcher" aria-label="Open chat">💬 Chat with us</button>
@@ -72,7 +72,7 @@
     busy = true; sendBtn.disabled = true; input.disabled = true;
     add('me', text); const wait = add('sys', 'Thinking…');
     try {
-      const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const res = await fetch('/api/v1/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ session_id: session, message: text, website: form.website.value }) });
       const data = await res.json().catch(() => ({}));
       wait.remove();
