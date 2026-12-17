@@ -67,6 +67,15 @@
     },
     "foundryModelCapacity": {
       "value": "${FOUNDRY_MODEL_CAPACITY=50}"
+    },
+    "chatAllowedOrigins": {
+      "value": "${CHAT_ALLOWED_ORIGINS}"
+    },
+    "chatImageName": {
+      "value": "${SERVICE_CHAT_IMAGE_NAME}"
+    },
+    "existingFoundryProjectEndpoint": {
+      "value": "${EXISTING_FOUNDRY_PROJECT_ENDPOINT}"
     }
   }
 }
