@@ -1,60 +1,91 @@
 # Website integration contract — Nexroza chat widget
 
-The Nexroza website source is not in this repository, so this document is the
-contract the website developer implements. `web/test_client/` is a minimal,
-runnable reference (backend route + mobile-friendly widget) that follows it.
+The browser widget talks to one service: the chat API in [`chat-api/`](../chat-api/README.md).
+This document is the contract between them. `web/test_client/` is a minimal mobile test page
+that the chat API serves locally; the production widget implements the same contract.
 
 ## Topology (no secrets in the browser)
 
 ```
-browser widget  --HTTPS-->  website backend route  --Entra token-->  Foundry Responses API (agent)
-                              (session, rate limit)                        |
-                                                                           v  MCP + x-functions-key (held in Foundry)
-                                                                     Azure Functions MCP server
+browser widget  --HTTPS-->  chat API (FastAPI container)  --Entra token-->  Foundry Responses API (agent)
+                              │ sessions, rate limits                           |
+                              └ Redis                                           v  MCP + x-functions-key (held in Foundry)
+                                                                          Azure Functions MCP server
 ```
 
-* The browser talks **only** to the website backend. It never sees Foundry
+* The browser talks **only** to the chat API. It never sees Foundry
   endpoints, model keys, the MCP URL/key, SMS credentials, or internal IDs.
-* The backend authenticates to Foundry with a **Microsoft Entra identity**
-  (managed identity on Azure hosting, or a service principal / workload
-  identity elsewhere) that has the **Azure AI User** role on project
-  your Foundry project (see `deploy.env`). No API keys.
+* The chat API authenticates to Foundry with a **Microsoft Entra identity**
+  (managed identity in Azure, `az login` on a developer machine) that has the
+  **Azure AI User** role on the Foundry project. No API keys.
 
-## Backend route
+## Routes
 
-`POST /api/chat`  (JSON, same origin, `Content-Type: application/json`)
+Both chat routes take the same JSON body (`Content-Type: application/json`, at most 16 KB):
 
-Request
 ```json
-{ "session_id": "<opaque, server-issued>", "message": "<user text, 1..1000 chars>" }
+{ "session_id": "<server-issued; omit on the first turn>", "message": "<1..1000 chars>", "website": "" }
 ```
-Response
-```json
-{ "session_id": "…", "reply": "<agent text>", "status": "ok" }
-```
-Errors: `400` invalid input, `429` rate limited, `503` `{"status":"unavailable","reply":"…friendly message…"}`.
 
-Backend responsibilities
-1. **Session**: issue a random `session_id` (>=128-bit) in an HttpOnly cookie
-   or in the first response; map it to the Foundry `previous_response_id` so
-   the conversation continues (`web/test_client/server.py` keeps an in-memory
-   map; use a cache/DB with a 24 h TTL in production).
-2. **Date context**: prepend `Current Toronto date: YYYY-MM-DD` (America/Toronto)
-   to every user turn — the agent relies on it for "today/tomorrow".
-3. **Call Foundry**: `responses.create(input=[…], previous_response_id=…,
-   extra_body={"agent_reference": {"name": "Plumbing-Service-Coordinator", "type": "agent_reference"}})`
-   with `azure-ai-projects>=2.0.0` (`AIProjectClient(...).get_openai_client()`)
-   or the REST equivalent.
-4. **Validation**: trim, cap 1000 chars, reject empty/binary, strip control
-   characters. Never forward headers, cookies, or IPs to the agent.
-5. **Rate limiting**: e.g. 20 messages / 5 minutes per session and per IP;
-   respond `429` with a retry hint. Add a honeypot field or CAPTCHA on first
-   message for abuse protection.
-6. **Errors**: map Foundry/tool failures and content-filter `400`s to a
-   friendly `503`/`200` reply ("I couldn't process that — please rephrase or
-   call the office"); never leak exception text.
-7. **Logging**: log session id, timestamp, latency, error class only. Do not log
-   message bodies (they contain names/phones/addresses).
+`website` is a honeypot: real browsers leave it empty. A `session_id` the server did not
+issue, or one that expired (24 h idle), starts a new session; always keep the id from the latest response.
+
+### `POST /api/v1/chat` — whole reply as JSON
+
+```json
+{ "status": "ok", "session_id": "…", "reply": "<agent text, at most 4000 chars>" }
+```
+
+| HTTP | `status` | Meaning | Widget behaviour |
+| --- | --- | --- | --- |
+| 200 | `ok` | Agent reply | Show `reply` as text |
+| 200 | `filtered` | The content filter rejected the turn | Show `reply` (asks to rephrase) |
+| 400 | `invalid` | Empty, too long, or honeypot filled | Show `reply`, keep the text in the box |
+| 409 | `busy` | A turn for this session is still running | Wait for the running answer |
+| 413 / 411 | `invalid` | Body too large / no `Content-Length` | Same as 400 |
+| 429 | `rate_limited` | Too many messages (per session and per client) | Disable send for `retry_after_seconds` (also in `Retry-After`) |
+| 503 | `unavailable` | Agent failed or timed out | Show `reply`, offer retry; the conversation is unchanged |
+
+Every non-2xx body has the same shape (`status`, `reply`, and `session_id` once one exists).
+Every response carries `X-Request-ID` (send your own, 8–64 of `A-Za-z0-9._-`, to correlate).
+
+### `POST /api/v1/chat/stream` — reply as Server-Sent Events
+
+Checks run before the stream starts: if one fails, the response is the JSON error above, not a stream.
+Otherwise `200 text/event-stream` with these events, each `data` a JSON object:
+
+| Event | Data | When |
+| --- | --- | --- |
+| `session` | `{"session_id": "…"}` | First, always |
+| `delta` | `{"text": "…"}` | Zero or more; append in order |
+| `done` | `{"status": "ok"}` | The turn completed and was saved |
+| `error` | `{"status": "filtered" \| "unavailable", "reply": "…"}` | The turn failed; replace the partial text with `reply` |
+
+Use `fetch` with a streamed body reader (the browser `EventSource` API cannot send a POST body).
+A stream that ends without `done` or `error` (connection lost) means the turn was not saved.
+
+### Health
+
+`GET /healthz` (process up) and `GET /readyz` (Redis reachable) for the platform's probes.
+
+## What the chat API does for every turn
+
+1. **Session**: issues a random 256-bit `session_id` and keeps the Foundry
+   `previous_response_id` for it in Redis with a 24 h idle TTL. One turn per session
+   at a time (a lock in Redis), so two tabs cannot fork the conversation.
+2. **Date context**: prepends `Current Toronto date: YYYY-MM-DD` (America/Toronto)
+   to every user turn; the agent relies on it for "today/tomorrow".
+3. **Calls Foundry**: `responses.create(input=[…], previous_response_id=…,
+   extra_body={"agent_reference": {"name": "Plumbing-Service-Coordinator", "type": "agent_reference"}})`.
+4. **Validation**: strips control characters, trims, caps at 1000 chars. Never forwards
+   headers, cookies or addresses to the agent.
+5. **Rate limiting**: 20 messages per 5 minutes per session and per client address
+   (fixed windows in Redis); `429` with the seconds to wait.
+6. **Errors**: maps Foundry failures and content-filter rejections to the friendly
+   statuses above; never returns exception text.
+7. **Logging**: request id, session id prefix, status, latency, error class only.
+   Never message bodies (they contain names, phones and addresses).
+8. **CORS**: only the origins in `CHAT_ALLOWED_ORIGINS`; no cookies or credentials.
 
 ## Widget (browser)
 
