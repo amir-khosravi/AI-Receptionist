@@ -7,15 +7,17 @@ same behaviour for unit tests and single-process local runs; the contract tests 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
 from redis.asyncio import Redis
+from redis.credentials import CredentialProvider
 
 Clock = Callable[[], float]
 
@@ -79,8 +81,16 @@ class RedisState:
         self._release = redis.register_script(_RELEASE)
 
     @classmethod
-    def from_url(cls, url: str, clock: Clock = time.time) -> RedisState:
-        redis = Redis.from_url(url, decode_responses=True, socket_timeout=5, health_check_interval=30)
+    def from_url(
+        cls, url: str, clock: Clock = time.time, credential_provider: CredentialProvider | None = None
+    ) -> RedisState:
+        redis = Redis.from_url(
+            url,
+            decode_responses=True,
+            socket_timeout=5,
+            health_check_interval=30,
+            credential_provider=credential_provider,
+        )
         return cls(redis, clock=clock)
 
     async def get_session(self, session_id: str) -> Session | None:
@@ -178,6 +188,53 @@ class MemoryState:
 
     async def aclose(self) -> None:
         return None
+
+
+TokenSource = Callable[[], Awaitable[tuple[str, int]]]
+"""Returns an access token and its expiry as a Unix time."""
+
+REDIS_SCOPE = "https://redis.azure.com/.default"
+
+
+class EntraCredentialProvider(CredentialProvider):
+    """Redis AUTH with a Microsoft Entra token: user name = the identity's object id, password = the token.
+
+    The token is cached and refreshed five minutes before it expires. Every new connection
+    authenticates with a current token; a connection whose token expires is closed by the
+    server and redis-py reconnects with a fresh one.
+    """
+
+    REFRESH_MARGIN_SECONDS = 300
+
+    def __init__(self, object_id: str, token_source: TokenSource, clock: Clock = time.time) -> None:
+        self._object_id = object_id
+        self._token_source = token_source
+        self._clock = clock
+        self._token = ""
+        self._expires_on = 0.0
+        self._lock = asyncio.Lock()
+
+    @classmethod
+    def managed_identity(cls, object_id: str) -> EntraCredentialProvider:
+        from azure.identity.aio import DefaultAzureCredential
+
+        credential = DefaultAzureCredential()
+
+        async def fetch() -> tuple[str, int]:
+            token = await credential.get_token(REDIS_SCOPE)
+            return token.token, token.expires_on
+
+        return cls(object_id, fetch)
+
+    def get_credentials(self) -> tuple[str, str]:
+        raise NotImplementedError("Entra tokens are fetched asynchronously; use redis.asyncio")
+
+    async def get_credentials_async(self) -> tuple[str, str]:
+        async with self._lock:
+            if self._clock() >= self._expires_on - self.REFRESH_MARGIN_SECONDS:
+                self._token, expires_on = await self._token_source()
+                self._expires_on = float(expires_on)
+        return self._object_id, self._token
 
 
 def _retry_after(now: float, window: int, window_seconds: int) -> int:

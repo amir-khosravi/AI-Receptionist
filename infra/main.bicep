@@ -79,6 +79,15 @@ param emergencyHoldMinutes int = 60
 @description('Owner mobile number (E.164) for emergency alerts; empty turns the alert off')
 param ownerAlertPhone string = ''
 
+@description('Browser origins allowed to call the chat API (comma-separated, e.g. https://www.example.com)')
+param chatAllowedOrigins string = ''
+
+@description('Foundry project endpoint for the chat API when foundryEnabled is false (a project managed outside this template). Its identity must then be granted Azure AI User there by hand.')
+param existingFoundryProjectEndpoint string = ''
+
+@description('Chat API image deployed by azd (SERVICE_CHAT_IMAGE_NAME); empty before the first deploy')
+param chatImageName string = ''
+
 @description('Business name used in customer text messages')
 param brandName string = 'Nexroza Plumbing'
 
@@ -412,6 +421,52 @@ module foundry 'app/foundry.bicep' = if (foundryEnabled) {
     modelCapacity: foundryModelCapacity
     deployerPrincipalId: principalId
     deployerPrincipalType: principalType
+    appPrincipalId: chatIdentity.outputs.principalId
+  }
+}
+
+// Chat API (chat-api/): the browser's only backend. Identity first, so Redis and Foundry can grant it access.
+module chatIdentity 'br/public:avm/res/managed-identity/user-assigned-identity:0.4.1' = {
+  name: 'chatIdentity'
+  scope: rg
+  params: {
+    location: location
+    tags: tags
+    name: '${abbrs.managedIdentityUserAssignedIdentities}chat-${resourceToken}'
+  }
+}
+
+// Prod: Azure Managed Redis with Entra sign-in. Dev: a Redis sidecar inside the chat app (no extra resource).
+module chatRedis 'app/redis.bicep' = if (isProd) {
+  name: 'chatRedis'
+  scope: rg
+  params: {
+    name: '${abbrs.cacheRedis}${resourceToken}'
+    location: location
+    tags: tags
+    dataOwnerObjectId: chatIdentity.outputs.principalId
+  }
+}
+
+module chat 'app/chat.bicep' = {
+  name: 'chat'
+  scope: rg
+  params: {
+    location: location
+    tags: tags
+    environmentType: environmentType
+    registryName: '${abbrs.containerRegistryRegistries}${resourceToken}'
+    environmentName: '${abbrs.appManagedEnvironments}${resourceToken}'
+    appName: '${abbrs.appContainerApps}chat-${resourceToken}'
+    identityId: chatIdentity.outputs.resourceId
+    identityClientId: chatIdentity.outputs.clientId
+    identityPrincipalId: chatIdentity.outputs.principalId
+    logAnalyticsWorkspaceId: logAnalytics.outputs.resourceId
+    imageName: chatImageName
+    foundryProjectEndpoint: foundry.?outputs.projectEndpoint ?? existingFoundryProjectEndpoint
+    agentName: 'Plumbing-Service-Coordinator'
+    allowedOrigins: chatAllowedOrigins
+    managedRedisUrl: chatRedis.?outputs.url ?? ''
   }
 }
 
@@ -444,6 +499,12 @@ output CONFIGURED_REDIRECT_URIS array = entraApp.outputs.configuredRedirectUris
 output AUTH_REDIRECT_URI string = entraApp.outputs.authRedirectUri
 
 // Foundry outputs (read by the azd postdeploy hook; empty when foundryEnabled is false)
+// Chat API (azd reads AZURE_CONTAINER_REGISTRY_ENDPOINT to push the image)
+output AZURE_CONTAINER_REGISTRY_ENDPOINT string = chat.outputs.registryEndpoint
+output SERVICE_CHAT_NAME string = chat.outputs.appName
+output SERVICE_CHAT_URL string = chat.outputs.url
+output CHAT_IDENTITY_PRINCIPAL_ID string = chatIdentity.outputs.principalId
+
 output FOUNDRY_ACCOUNT_NAME string = foundry.?outputs.accountName ?? ''
 output FOUNDRY_PROJECT_NAME string = foundry.?outputs.projectName ?? ''
 output FOUNDRY_PROJECT_ENDPOINT string = foundry.?outputs.projectEndpoint ?? ''

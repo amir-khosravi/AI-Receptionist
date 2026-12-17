@@ -154,6 +154,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # The deploy workflow loads these; a missing file only shows up at deploy time otherwise.
+      - name: Environment settings files
+        run: |
+          for env in dev prod; do
+            file="infra/env/${env}.env"
+            test -f "$file" || { echo "::error file=$file::missing"; exit 1; }
+            for key in AZURE_ENV_NAME AZURE_ENV_TYPE AZURE_LOCATION; do
+              grep -q "^${key}=." "$file" || { echo "::error file=$file::${key} is not set"; exit 1; }
+            done
+            if grep -Eiq '^[A-Z_]*(SECRET|TOKEN|PASSWORD|KEY)[A-Z_]*=' "$file"; then
+              echo "::error file=$file::looks like a secret; secrets belong in Key Vault"; exit 1
+            fi
+          done
+
       - name: Install Bicep ${{ env.BICEP_VERSION }}
         run: az bicep install --version "$BICEP_VERSION"
 

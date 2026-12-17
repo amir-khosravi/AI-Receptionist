@@ -33,12 +33,11 @@ ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     UVICORN_HOST=0.0.0.0 \
-    UVICORN_PORT=8000 \
-    # Only trust X-Forwarded-For from this address; Container Apps sets it to its ingress (see chat-api/README.md).
-    FORWARDED_ALLOW_IPS=127.0.0.1
+    UVICORN_PORT=8000
 USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ['UVICORN_PORT'] + '/healthz', timeout=2)"]
-# One process per container: scale out with replicas, not workers.
-CMD ["uvicorn", "chat_api.main:create", "--factory", "--proxy-headers", "--no-access-log", "--no-server-header", "--timeout-graceful-shutdown", "30"]
+# One process per container: scale out with replicas, not workers. X-Forwarded-For is read by the
+# app itself (CHAT_TRUSTED_PROXY_HOPS), so uvicorn's own proxy handling is off.
+CMD ["uvicorn", "chat_api.main:create", "--factory", "--no-proxy-headers", "--no-access-log", "--no-server-header", "--timeout-graceful-shutdown", "30"]
