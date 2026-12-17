@@ -4,10 +4,10 @@
 
 ## Why
 
-## Interview notes
+## Design notes
 
-<!-- The decision, the alternatives considered, and why this one, in plain language.
-     Write it as the answer you would give if asked "why did you do it this way?". -->
+<!-- The key decisions, the alternatives considered and the trade-offs, so a reviewer
+     can judge the approach and not only the diff. Link the ADR when there is one. -->
 
 ## How it was checked
 

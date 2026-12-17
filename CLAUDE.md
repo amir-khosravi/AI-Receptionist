@@ -31,5 +31,7 @@ demo client, not the product name.
 - mypy has a ratchet list in `pyproject.toml`: remove a module once it passes, never add one.
 - New decision, new ADR in `docs/adr/` (copy `0000-template.md`).
 - Python 3.13, ruff line length 120, type hints on all public functions.
-- Work on a branch and open a PR with an "Interview notes" section; never push to `main`.
+- Work on a branch and open a PR that follows `.github/pull_request_template.md` (What changed, Why, Design notes, How it was checked); never push to `main`.
+- Write PRs, commits and ADRs for an engineer reviewing the change: neutral, specific, no references to chat sessions or personal notes.
+- Commit as `Amir Khosravi <162892433+amir-khosravi@users.noreply.github.com>` with a `Co-Authored-By:` trailer for Claude; never rewrite history already on `main`.
 - Ask before deploying to Azure, sending a real SMS or anything that costs money.

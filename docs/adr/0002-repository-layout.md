@@ -45,10 +45,3 @@ package `receptionist`; Nexroza Plumbing is only the fictional demo client.
 - Deployed Azure names (Foundry connection, alert rules, `NEXROZA_*` deploy
   settings) keep their old names until the infrastructure work renames them
   together with the resources.
-
-## Interview question this answers
-
-"Walk me through the repo." — Each top-level folder is one thing you deploy or
-operate: the Functions backend, the agent definition, the web surface and the
-infrastructure, plus scripts and docs. Anything that touches real Azure is a
-script you run on purpose, never a test that runs by accident.
