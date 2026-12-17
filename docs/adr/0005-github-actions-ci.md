@@ -51,11 +51,3 @@ Dependabot updates the pins. Workflows default to `contents: read` and grant mor
   Storage semantics and compiles its infrastructure, before anyone reviews it.
 - The coverage floor and the mypy list must be raised as tests and types are added.
 - `deploy.yml` reuses `ci.yml`, so a deployment can never skip a check.
-
-## Interview question this answers
-
-"What does your CI do, and why those steps?" — It runs the same checks a developer runs
-locally, from the same config, so "works on my machine" and "passes CI" mean the same thing.
-Tests run against a storage emulator as well as the in-memory fake, so the fake stays
-honest. Security scanning covers code, dependencies and secrets, and actions are pinned by
-SHA because the pipeline itself is part of the supply chain.

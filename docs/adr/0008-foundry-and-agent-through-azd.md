@@ -41,10 +41,3 @@ environment could not be built from the repository.
 - Every deploy publishes a new, immutable agent version; rolling back is pointing the
   website at the previous version.
 - The model and its capacity are settings in `infra/env/*.env`, reviewed like code.
-
-## Interview question this answers
-
-"How do you deploy the AI part?" — The same way as the rest: the Foundry account, project
-and model are Bicep, and an azd hook publishes the agent from the prompt file in the repo
-after the backend is live. Things that only exist after deployment, like the function key
-in the connection, are done in that hook, not forced into the template.

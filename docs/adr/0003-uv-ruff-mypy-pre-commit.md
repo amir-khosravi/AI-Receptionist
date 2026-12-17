@@ -43,9 +43,3 @@ findings with nothing enforcing it.
 - Hash-checked requirements mean a tampered package on the index fails the build.
 - Adding a dependency is `uv add`, never a hand edit of `requirements.txt`.
 - Formatting churn happened once, in a commit listed in `.git-blame-ignore-revs`.
-
-## Interview question this answers
-
-"How do you make Python builds reproducible?" — One `pyproject.toml`, a lock
-file with every transitive version and hash, an exported requirements file for
-platforms that need one, and a pre-commit hook that keeps them in step.
