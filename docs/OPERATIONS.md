@@ -18,11 +18,11 @@ template; the sample's other apps have been removed.
 ## Architecture
 
 ```
- website          website backend         Microsoft Foundry                Azure Function App <function-app> (Flex, py3.13)
+ website          chat API (container)    Microsoft Foundry                Azure Function App <function-app> (Flex, py3.13)
 ┌────────┐ HTTPS ┌──────────────┐ Entra  ┌───────────────────────┐ MCP+key ┌──────────────────────────────────────────────┐
-│ widget │──────►│ /api/chat    │───────►│ agent Plumbing-Service │────────►│10 MCP tools ─┐                               │
-│(no login)◄─────│ (session,    │◄───────│ -Coordinator (gpt-5-   │◄────────│              ▼                               │
-└────────┘       │ rate limit)  │        │ mini) + MCP tool       │         │  receptionist.workflow ─ Table Storage (8 tables)│
+│ widget │──────►│ /api/v1/chat │───────►│ agent Plumbing-Service │────────►│10 MCP tools ─┐                               │
+│(no login)◄─────│ (Redis:      │◄───────│ -Coordinator (gpt-5-   │◄────────│              ▼                               │
+└────────┘       │ session,limit│        │ mini) + MCP tool       │         │  receptionist.workflow ─ Table Storage (8 tables)│
                  └──────────────┘        └───────────────────────┘         │       │  ▲                                   │
                                                                             │       ▼  │ queue sms-outbound ─► SMS provider │
    technician phone ◄──── SMS (mock | Twilio | ACS) ◄───────────────────────│  process_sms_outbound      (mock today)      │
@@ -195,7 +195,8 @@ backend/                     Function App: function_app.py (triggers), reception
 agent/                       agent instructions (instructions.md) and the published version (agent-version.json)
 scripts/                     authorize_outlook.py (one-time owner authorization), create_connection.py, foundry_ops.py, twilio_ops.py, deployconf.py; hooks/ (azd postprovision, postdeploy)
 scripts/e2e/                 live checks against Azure: agent_smoke.py, mcp_workflow.py, conversation.py, twilio_hybrid.py
-web/INTEGRATION.md           website integration contract; web/test_client/ minimal backend route + mobile widget
+chat-api/                    web chat backend (FastAPI container): sessions, rate limits, streaming
+web/INTEGRATION.md           website integration contract; web/test_client/ standalone mobile test page
 infra/                       azd Bicep: main.bicep, app/*.bicep (Function App, Key Vault, Foundry, RBAC, network), monitoring.bicep (alerts), env/*.env (dev/prod settings)
 .github/workflows/           ci.yml, security.yml, deploy.yml (+ azd-environment.yml, called per environment)
 ```
@@ -361,7 +362,7 @@ az rest --method post --resource https://ai.azure.com `
 
 ### Website integration (for the web developer)
 
-Full contract: [web/INTEGRATION.md](web/INTEGRATION.md). Runnable reference: `uv run web/test_client/server.py` (backend route `/api/chat` with sessions, validation, rate limiting, honeypot; mobile-friendly widget with consent notice, loading/error states and a tracking-reference shortcut).
+Full contract: [web/INTEGRATION.md](web/INTEGRATION.md). Runnable reference: the chat API in [chat-api/](../chat-api/README.md) (`docker compose up --build` for the scripted agent, or uvicorn on the host for the real one) serves `/api/v1/chat` and `/api/v1/chat/stream` with server-issued sessions, validation, Redis rate limits and a honeypot, and the mobile test page in `web/test_client/` (consent notice, loading and error states, tracking-reference shortcut).
 
 The website **backend** (never the browser) calls the Foundry Responses API
 with the agent reference. Minimal Python (`azure-ai-projects>=2.0.0` and `openai`):
@@ -441,7 +442,7 @@ read with `az functionapp keys list` into variables, never typed or printed;
 | Twilio hybrid live test | `uv run scripts/e2e/twilio_hybrid.py [--resume]` | one real outbound SMS + Twilio-signed delivery callback; simulated carrier step with a correctly signed inbound webhook; 403 on missing/invalid signature; duplicate ignored; MCP + agent read the proposal |
 | Deployed workflow | `uv run scripts/e2e/mcp_workflow.py` | create → match → send → queue → signed webhook (403 on bad signature, duplicate ignored) → status → confirm → Outlook event → cleanup |
 | Poison queue | enqueue a malformed message on `sms-outbound` | `POISON_MESSAGE` trace and `poison_sms_outbound` invocation |
-| Web client | `uv run web/test_client/server.py` | `/api/chat` 200 / 400 / 429 behaviour |
+| Web client | `docker compose up --build` (scripted agent) or uvicorn on the host (real agent) | `/api/v1/chat` 200 / 400 / 409 / 429 / 503 behaviour |
 | Function health | `curl -H "x-functions-key: $FKEY" https://<function-app>.azurewebsites.net/api/status` | `200 … "outlook_connected": true` |
 | MCP auth | POST `/runtime/webhooks/mcp` without key | `401` |
 | MCP tools | POST `tools/list`, `tools/call` with `x-functions-key` | both tools; JSON statuses |

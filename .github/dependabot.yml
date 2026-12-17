@@ -22,3 +22,18 @@ updates:
         dependency-type: development
     commit-message:
       prefix: deps
+
+  # Base images of the chat API (pinned by digest) and the compose services.
+  - package-ecosystem: docker
+    directory: /chat-api
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps

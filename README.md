@@ -168,8 +168,9 @@ az rest --method post --resource https://ai.azure.com \
   --url "https://<foundry-account>.services.ai.azure.com/api/projects/<project>/agents/Plumbing-Service-Coordinator/versions?api-version=2025-11-15-preview" \
   --headers Content-Type=application/json --body @agent/agent-version.json
 
-# 4) talk to it
-uv run web/test_client/server.py          # http://localhost:8787
+# 4) talk to it (chat API on the host, real agent; see chat-api/README.md)
+CHAT_FOUNDRY_PROJECT_ENDPOINT=<project endpoint> CHAT_TEST_CLIENT_DIR=web/test_client \
+  uv run uvicorn chat_api.main:create --factory --port 8787     # http://localhost:8787
 ```
 
 Full runbook — calendar naming rules, database schema, SMS providers (Twilio / Azure Communication Services / mock), monitoring, troubleshooting, costs: **[docs/OPERATIONS.md](docs/OPERATIONS.md)**. Website integration contract: **[web/INTEGRATION.md](web/INTEGRATION.md)**.
@@ -203,7 +204,8 @@ The `scripts/e2e/` checks call live Azure (and the hybrid one sends a real SMS),
 ```
 backend/     Azure Functions app: function_app.py (triggers) + receptionist/ (workflow, store, graph, sms, matching, replies) + tests/
 agent/       Foundry agent definition: instructions.md (the prompt) and agent-version.json (published version)
-web/         website integration contract + standalone chat widget / test backend
+chat-api/    web chat backend (FastAPI, container): sessions and rate limits in Redis, JSON and streaming routes
+web/         website integration contract + standalone chat test page
 infra/       Bicep for azd (Function App, storage, identity, Key Vault, Foundry, monitoring & alerts) + env/ dev and prod settings
 .github/     CI, security scanning and OIDC deploy workflows (dev, then approved prod)
 scripts/     operator tooling (Outlook authorization, Foundry connection, Twilio) and e2e/ live checks

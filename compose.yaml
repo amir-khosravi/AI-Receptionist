@@ -1,0 +1,39 @@
+# Local stack for the chat API: `docker compose up --build`, then open http://localhost:8787
+# By default it runs the scripted local agent (no Azure, nothing is booked). To talk to the real
+# Foundry agent, run the API on the host instead (see chat-api/README.md): the container has no az login.
+name: ai-receptionist
+
+services:
+  chat-api:
+    build:
+      context: .
+      dockerfile: chat-api/Dockerfile
+    ports:
+      - "127.0.0.1:8787:8000"
+    environment:
+      CHAT_ENVIRONMENT: local
+      CHAT_AGENT: fake
+      CHAT_REDIS_URL: redis://redis:6379/0
+      CHAT_TEST_CLIENT_DIR: /srv/test_client
+      CHAT_ALLOWED_ORIGINS: ${CHAT_ALLOWED_ORIGINS:-}
+    volumes:
+      - ./web/test_client:/srv/test_client:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  redis:
+    image: redis:8.2-alpine@sha256:c2f846a0f0768d6b8049518442de3de14b71e07e12a1450fcb2573602ac0dcf3
+    # Sessions and rate-limit counters are short-lived: no persistence locally.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

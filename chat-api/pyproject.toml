@@ -1,0 +1,24 @@
+[project]
+name = "chat-api"
+version = "0.1.0"
+description = "Web chat backend for the AI receptionist: sessions, rate limits and streaming replies from the Foundry agent."
+license = "MIT"
+requires-python = ">=3.13,<3.14"
+# Runtime dependencies of the chat API container only. The Functions app (backend/) never imports these.
+dependencies = [
+    "fastapi>=0.168",
+    "uvicorn[standard]>=0.58",
+    "pydantic-settings>=2.16",
+    "redis>=8.2",
+    "azure-ai-projects>=2.0.0",
+    "azure-identity>=1.19",
+    "aiohttp>=3.14", # async transport for azure-identity's aio credentials
+    "openai>=1.60",
+]
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["chat_api"]
