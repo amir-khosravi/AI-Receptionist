@@ -230,7 +230,8 @@ uv run --directory backend python -c "import function_app as f; print(f.status._
 ## Azure deployment
 
 `azd up` builds a whole environment from the repository: Bicep (Function App, storage,
-Key Vault, monitoring and alerts, Foundry account, project and model), the code, and two
+Key Vault, monitoring and alerts, Foundry account, project and model, and the chat API's
+registry, Container Apps environment and app), the code of both services, and two
 hooks in `azure.yaml`:
 
 | Hook | Script | Does |
@@ -254,6 +255,22 @@ values locally. `AZURE_ENV_TYPE` (dev or prod) drives log retention, Key Vault p
 protection, maximum instances, alert severity, and whether the deployer gets direct
 data access (dev only).
 
+### Chat API in Azure
+
+`azd deploy` builds `chat-api/Dockerfile` in the environment's container registry (no local
+Docker needed) and rolls the container app onto it. The first `azd provision` runs a public
+placeholder image until that first deploy; azd then remembers the image
+(`SERVICE_CHAT_IMAGE_NAME`) so later provisions keep it.
+
+| | dev | prod |
+| --- | --- | --- |
+| Redis | sidecar container in the app, state lost when the replica stops | Azure Managed Redis `Balanced_B0`, Entra sign-in, access keys disabled |
+| Replicas | 0 to 1 (scale to zero) | 1 to 5 (one always warm) |
+| Agent access | chat identity has Azure AI User on the Foundry account | same |
+
+Set the website origin before customers use it: `azd env set CHAT_ALLOWED_ORIGINS https://www.example.com`,
+then `azd provision`. The public URL is `azd env get-value SERVICE_CHAT_URL`.
+
 ### Existing environment `nexroza-calendar-mcp`
 
 That environment's Foundry project lives in another resource group and region. Before
@@ -263,7 +280,19 @@ the next `azd provision` there:
 azd env set FOUNDRY_ENABLED false     # keep the existing Foundry project; the hook skips
 azd env set AZURE_ENV_TYPE prod       # it serves the live demo
 azd env set ALERT_EMAIL <owner email> # alerts now deploy with the app
+azd env set EXISTING_FOUNDRY_PROJECT_ENDPOINT <project endpoint>   # the chat API calls this project
 ```
+
+Because Foundry is outside the template there, grant the chat API identity access to it once,
+after the first provision (`CHAT_IDENTITY_PRINCIPAL_ID` is an azd output):
+
+```bash
+az role assignment create --role "Azure AI User" \
+  --assignee-object-id "$(azd env get-value CHAT_IDENTITY_PRINCIPAL_ID)" --assignee-principal-type ServicePrincipal \
+  --scope <resource id of the existing Foundry account>
+```
+
+As a prod environment it also gets Azure Managed Redis (see the cost section).
 
 `SMS_WEBHOOK_SECRET` is already in that azd environment; provisioning writes it to Key
 Vault once and the app setting becomes a Key Vault reference. Afterwards delete the four
@@ -487,5 +516,14 @@ retention) ≈ US$1–3; alert rules ≈ US$2; Foundry `gpt-5-mini` pay-per-toke
 (a few cents per hundred conversations). Real SMS (not yet enabled): Twilio
 Canadian local number ≈ US$1.15/month + ≈ US$0.0083/segment; ACS toll-free
 ≈ US$2/month + ≈ US$0.0075/message. Key Vault (standard, a few thousand
-operations) < US$0.10. Each azd environment (dev, prod) costs the above separately;
-a quiet dev environment is well under US$5/month.
+operations) < US$0.10. Each azd environment (dev, prod) costs the above separately.
+
+Chat API (`chat-api/`, Container Apps): a Basic container registry is about
+US$5/month per environment. In dev the app scales to zero and Redis is a sidecar,
+so an idle dev environment adds little beyond the registry (the monthly Container
+Apps free grant covers light use). Prod keeps one replica warm (0.5 vCPU, 1 GiB,
+billed at the idle rate when quiet) and adds Azure Managed Redis `Balanced_B0`, the
+largest new fixed cost; check the current
+[Container Apps](https://azure.microsoft.com/pricing/details/container-apps/) and
+[Managed Redis](https://azure.microsoft.com/pricing/details/managed-redis/) prices
+for your region before the first prod deploy.

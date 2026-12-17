@@ -104,3 +104,16 @@ jobs:
           done
           echo "::error::Expected HTTP 401 from the MCP endpoint without a key"
           exit 1
+
+      # The chat API must be up and reach its Redis (readiness), without sending a chat turn.
+      - name: Smoke test (chat API)
+        run: |
+          url="$(azd env get-value SERVICE_CHAT_URL)"
+          for attempt in 1 2 3 4 5 6; do
+            code="$(curl -s -o /dev/null -w '%{http_code}' "${url}/readyz")"
+            echo "Attempt ${attempt}: chat API readiness returned HTTP ${code}"
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 20
+          done
+          echo "::error::Expected HTTP 200 from the chat API readiness probe"
+          exit 1

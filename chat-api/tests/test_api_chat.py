@@ -210,3 +210,14 @@ def test_readiness_fails_when_the_state_store_is_down(client: TestClient, state:
 
     assert client.get("/readyz").status_code == 503
     assert client.get("/healthz").status_code == 200
+
+
+def test_client_limit_uses_the_address_the_trusted_proxy_saw(client: TestClient, settings) -> None:
+    settings.trusted_proxy_hops = 1
+
+    def send(forwarded: str) -> int:
+        return client.post(URL, json={"message": "hi"}, headers={"X-Forwarded-For": forwarded}).status_code
+
+    # The client forges the left-hand entries; the ingress appends the real address on the right.
+    assert [send(f"10.0.0.{n}, 203.0.113.7") for n in range(6)] == [200] * 5 + [429]
+    assert send("203.0.113.8") == 200

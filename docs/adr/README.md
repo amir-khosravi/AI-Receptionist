@@ -18,5 +18,6 @@ supersedes an earlier one and links back to it.
 | [0010](0010-deterministic-technician-reply-parsing.md) | Parse technician replies deterministically and ask back when unclear | Accepted |
 | [0011](0011-booking-lifecycle-holds-notices-and-emergencies.md) | Booking lifecycle: holds, customer notices, cancel and reschedule, emergencies | Accepted |
 | [0012](0012-chat-api-fastapi-container-redis.md) | Serve the web chat from a FastAPI container with state in Redis | Accepted |
+| [0013](0013-host-the-chat-api-on-container-apps.md) | Host the chat API on Container Apps, with managed Redis in prod and a sidecar in dev | Accepted |
 
 New record: copy [0000-template.md](0000-template.md) to the next number.

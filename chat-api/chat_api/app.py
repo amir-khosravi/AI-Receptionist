@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from .agent import Agent, AgentUnavailable, ContentFiltered, FakeAgent, FoundryAgent, TextDelta
 from .schemas import ChatRequest, ChatResponse, Health, Status
 from .settings import Settings
-from .state import MemoryState, RedisState, Session, State, new_session_id
+from .state import EntraCredentialProvider, MemoryState, RedisState, Session, State, new_session_id
 
 log = logging.getLogger("chat_api")
 
@@ -67,7 +67,14 @@ def build_services(settings: Settings) -> Services:
         agent = FakeAgent(delay_seconds=settings.fake_agent_delay_seconds)
     else:
         agent = FoundryAgent(settings.foundry_project_endpoint, settings.agent_name, settings.agent_timeout_seconds)
-    state: State = RedisState.from_url(settings.redis_url) if settings.redis_url else MemoryState()
+    state: State
+    if not settings.redis_url:
+        state = MemoryState()
+    elif settings.redis_auth == "entra":
+        provider = EntraCredentialProvider.managed_identity(settings.redis_entra_object_id)
+        state = RedisState.from_url(settings.redis_url, credential_provider=provider)
+    else:
+        state = RedisState.from_url(settings.redis_url)
     zone = settings.zone
     return Services(agent=agent, state=state, today=lambda: datetime.now(zone).date())
 
@@ -76,10 +83,19 @@ def clean_message(raw: str) -> str:
     return _CONTROL.sub("", raw).strip()
 
 
-def client_key(request: Request) -> str:
+def client_address(request: Request, trusted_proxy_hops: int) -> str:
+    """The caller's address. Behind N trusted proxies it is the Nth X-Forwarded-For entry from the right:
+    entries further left were written by the client and can be forged to dodge the per-client limit."""
+    peer = request.client.host if request.client else "unknown"
+    if trusted_proxy_hops == 0:
+        return peer
+    hops = [entry.strip() for entry in request.headers.get("x-forwarded-for", "").split(",") if entry.strip()]
+    return hops[-trusted_proxy_hops] if len(hops) >= trusted_proxy_hops else peer
+
+
+def client_key(request: Request, trusted_proxy_hops: int = 0) -> str:
     """A hash of the client address, so rate-limit keys in Redis hold no IP addresses."""
-    host = request.client.host if request.client else "unknown"
-    return hashlib.sha256(host.encode()).hexdigest()[:24]
+    return hashlib.sha256(client_address(request, trusted_proxy_hops).encode()).hexdigest()[:24]
 
 
 def _body(status: Status, reply: str, http_status: int, session_id: str | None = None, **extra: int) -> JSONResponse:
@@ -179,7 +195,7 @@ def create_app(settings: Settings, services: Services | None = None) -> FastAPI:
         if session is None:
             session = Session(id=new_session_id())
 
-        for key in (f"session:{session.id}", f"client:{client_key(request)}"):
+        for key in (f"session:{session.id}", f"client:{client_key(request, settings.trusted_proxy_hops)}"):
             decision = await svc.state.hit(key, settings.rate_limit_messages, settings.rate_limit_window_seconds)
             if not decision.allowed:
                 _log_turn(request, session.id, "rate_limited", started)

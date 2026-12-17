@@ -68,8 +68,8 @@ cost review; nothing in this decision provisions Azure resources.
 - The frontend can be built against `docker compose up` with no Azure account or model cost.
 - `web/INTEGRATION.md` is now the contract of a real, tested service. Breaking changes go to
   `/api/v2`.
-- The client address used for rate limits is only right when uvicorn trusts the proxy in front
-  (`FORWARDED_ALLOW_IPS`); the hosting change must set it.
+- The client address used for rate limits is only right when the proxy in front is trusted;
+  ADR 0013 settles this with `CHAT_TRUSTED_PROXY_HOPS`.
 - Image vulnerability scanning is not part of this change. It belongs with the registry in the
   hosting change, where the scanner and its supply chain can be chosen deliberately.
 - The test page is served by the chat API in local mode only; `web/test_client/server.py` is gone.

@@ -22,6 +22,13 @@ class Settings(BaseSettings):
     agent_timeout_seconds: float = Field(default=60.0, gt=0)
     # Empty means in-process stores, which only work with one replica; refused outside local.
     redis_url: str = ""
+    # "entra": sign in to Redis with the managed identity (Azure Managed Redis, no access key).
+    redis_auth: Literal["none", "entra"] = "none"
+    # Object id of that identity: Azure Managed Redis uses it as the user name.
+    redis_entra_object_id: str = ""
+    # Proxies in front of the app that append to X-Forwarded-For (Container Apps ingress: 1).
+    # The client address is the entry that many places from the right; 0 uses the socket peer.
+    trusted_proxy_hops: int = Field(default=0, ge=0, le=5)
     # Comma-separated origins allowed to call the API from a browser (the client's website).
     allowed_origins: str = ""
     business_timezone: str = "America/Toronto"
@@ -51,6 +58,8 @@ class Settings(BaseSettings):
     def _safe_for_environment(self) -> Settings:
         if self.session_lock_seconds <= self.agent_timeout_seconds:
             raise ValueError("CHAT_SESSION_LOCK_SECONDS must be longer than CHAT_AGENT_TIMEOUT_SECONDS")
+        if self.redis_auth == "entra" and not self.redis_entra_object_id:
+            raise ValueError("CHAT_REDIS_ENTRA_OBJECT_ID is required when CHAT_REDIS_AUTH=entra")
         if self.agent == "foundry" and not self.foundry_project_endpoint:
             raise ValueError("CHAT_FOUNDRY_PROJECT_ENDPOINT is required when CHAT_AGENT=foundry")
         if self.environment != "local":

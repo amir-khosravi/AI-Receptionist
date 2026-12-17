@@ -31,6 +31,11 @@ def test_the_turn_lock_outlives_the_agent_timeout() -> None:
         Settings(agent="fake", agent_timeout_seconds=120, session_lock_seconds=90)
 
 
+def test_entra_redis_needs_the_identity_object_id() -> None:
+    with pytest.raises(ValidationError, match="REDIS_ENTRA_OBJECT_ID"):
+        Settings(agent="fake", redis_url="rediss://cache:10000", redis_auth="entra")
+
+
 def test_unknown_time_zone_is_rejected() -> None:
     with pytest.raises(ValidationError, match="time zone"):
         Settings(agent="fake", business_timezone="Mars/Olympus")

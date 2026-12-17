@@ -51,7 +51,8 @@ None is a secret.
 | `CHAT_SESSION_TTL_SECONDS` | `86400` | Idle time before a conversation is forgotten. |
 | `CHAT_AGENT_TIMEOUT_SECONDS` | `60` | Upper bound on one agent call. |
 | `CHAT_TEST_CLIENT_DIR` | | Serves `index.html` from this folder at `/` (local only). |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1` (image) | Addresses whose `X-Forwarded-For` uvicorn trusts. Set to the ingress range when behind a proxy, or per-client rate limits see only the proxy. |
+| `CHAT_REDIS_AUTH` / `CHAT_REDIS_ENTRA_OBJECT_ID` | `none` / | `entra` signs in to Azure Managed Redis with the managed identity (`AZURE_CLIENT_ID` selects it); the object id is the Redis user name. |
+| `CHAT_TRUSTED_PROXY_HOPS` | `0` | Proxies in front that append to `X-Forwarded-For` (Container Apps ingress: `1`). The client address is that many entries from the right; left-hand entries are client-written and ignored. With `0`, behind a proxy every client shares one limit. |
 
 ## Container
 

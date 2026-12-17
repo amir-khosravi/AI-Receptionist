@@ -25,6 +25,9 @@ param deployerPrincipalId string = ''
 @allowed(['User', 'ServicePrincipal', 'Group'])
 param deployerPrincipalType string = 'User'
 
+@description('Principal id of the chat API identity: gets Azure AI User to call the agent. Empty skips it.')
+param appPrincipalId string = ''
+
 // Azure AI User: data-plane access to build and run agents in the project, no control-plane rights.
 var azureAiUser = '53ca6127-db72-4b80-b1b0-d745d6d5456d'
 
@@ -86,6 +89,16 @@ resource deployerRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if 
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', azureAiUser)
     principalId: deployerPrincipalId
     principalType: deployerPrincipalType
+  }
+}
+
+resource appRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(appPrincipalId)) {
+  name: guid(account.id, appPrincipalId, azureAiUser)
+  scope: account
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', azureAiUser)
+    principalId: appPrincipalId
+    principalType: 'ServicePrincipal'
   }
 }
 
