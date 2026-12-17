@@ -43,10 +43,3 @@ outside the window.
 - Some valid but unusual replies now get a clarification instead of a guess. That
   is the intended trade: a question costs one SMS, a wrong booking costs a visit.
 - `interpret_reply` takes the reply date (`today`) so relative days work.
-
-## Interview question this answers
-
-"Why not use the LLM to read the technician's reply?" — Because inbound SMS is
-untrusted input, and in this system nothing untrusted reaches a model that can
-act. A small rule set plus a clarification text covers real replies, is free,
-cannot be prompt-injected, and is tested with properties, not just examples.

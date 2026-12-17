@@ -18,7 +18,3 @@ What we will do.
 ## Consequences
 
 What becomes easier, what becomes harder, and what we must now keep doing.
-
-## Interview question this answers
-
-"Why did you …?" — the one-paragraph answer.

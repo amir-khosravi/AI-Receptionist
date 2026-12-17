@@ -1,0 +1,132 @@
+# Every pull request and every push to main runs the same checks as the local commit hook,
+# plus the tests against a real storage emulator and the Bicep build.
+# deploy.yml calls this workflow first, so nothing reaches Azure without passing it.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # github.workflow is the caller's name when deploy.yml calls this, so the two never cancel each other.
+  group: ${{ github.workflow }}-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint, format and types
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: ruff check
+        run: uv run ruff check . --output-format=github
+
+      - name: ruff format
+        run: uv run ruff format --check .
+
+      - name: mypy
+        run: uv run mypy
+
+      # The rest of .pre-commit-config.yaml: whitespace, YAML/TOML/JSON syntax, private keys,
+      # and that uv.lock and backend/requirements.txt match pyproject.toml.
+      - name: Other pre-commit hooks
+        env:
+          SKIP: ruff-check,ruff-format,mypy
+        run: uv run pre-commit run --all-files --show-diff-on-failure
+
+  test:
+    name: Tests and coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      # Storage emulator for the TableStore contract tests (backend/tests/test_store_contract.py).
+      azurite:
+        image: mcr.microsoft.com/azure-storage/azurite:3.38.0
+        ports:
+          - 10000:10000
+          - 10001:10001
+          - 10002:10002
+    env:
+      AZURITE_CONNECTION_STRING: UseDevelopmentStorage=true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: pytest (unit + Azurite contract tests)
+        run: >-
+          uv run pytest
+          --cov --cov-report=term --cov-report=xml:coverage.xml
+          --junitxml=pytest-results.xml
+
+      - name: Coverage summary
+        if: always()
+        run: |
+          if [ -f coverage.xml ]; then
+            {
+              echo '### Coverage (backend/receptionist)'
+              echo '```'
+              uv run coverage report --skip-covered
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-results
+          path: |
+            coverage.xml
+            pytest-results.xml
+          retention-days: 14
+
+  bicep:
+    name: Bicep build and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      BICEP_VERSION: v0.50.24
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Bicep ${{ env.BICEP_VERSION }}
+        run: az bicep install --version "$BICEP_VERSION"
+
+      - name: Build
+        run: az bicep build --file infra/main.bicep --stdout > /dev/null
+
+      # Warnings fail the build: a BCP318 "may be null" warning is a deployment that can fail at runtime.
+      - name: Lint (warnings fail)
+        run: |
+          az bicep lint --file infra/main.bicep > lint.txt 2>&1 || true
+          cat lint.txt
+          if grep -Eq ' : (Warning|Error) ' lint.txt; then
+            echo "::error::Bicep lint reported warnings or errors"
+            exit 1
+          fi

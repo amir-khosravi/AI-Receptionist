@@ -22,7 +22,7 @@ import os
 from dataclasses import dataclass
 from typing import Protocol
 
-from .util import iso_utc, mask_id, new_id, normalize_phone, redact_phone
+from .util import iso_utc, mask_id, new_id, normalize_phone, redact_phone, secret_setting
 
 logger = logging.getLogger("receptionist.sms")
 
@@ -93,7 +93,7 @@ class MockSmsProvider:
     name = "mock"
 
     def __init__(self, webhook_secret: str | None = None, fail_numbers: set[str] | None = None):
-        self.webhook_secret = webhook_secret or os.environ.get("SMS_WEBHOOK_SECRET", "")
+        self.webhook_secret = webhook_secret or secret_setting("SMS_WEBHOOK_SECRET")
         self.fail_numbers = fail_numbers or set(n for n in os.environ.get("SMS_MOCK_FAIL_NUMBERS", "").split(",") if n)
         self.sent: list[dict] = []
 
@@ -150,7 +150,7 @@ class TwilioSmsProvider:
         import requests
 
         self.account_sid = account_sid or os.environ.get("TWILIO_ACCOUNT_SID", "")
-        self.auth_token = auth_token or os.environ.get("TWILIO_AUTH_TOKEN", "")
+        self.auth_token = auth_token or secret_setting("TWILIO_AUTH_TOKEN")
         self.from_number = from_number or os.environ.get("TWILIO_FROM_NUMBER", "")
         self.session = session or requests.Session()
         if not (self.account_sid and self.auth_token and self.from_number):
@@ -273,7 +273,7 @@ class AcsSmsProvider:
     def __init__(self, endpoint=None, from_number=None, webhook_key=None):
         self.endpoint = endpoint or os.environ.get("ACS_ENDPOINT", "")
         self.from_number = from_number or os.environ.get("ACS_FROM_NUMBER", "")
-        self.webhook_key = webhook_key or os.environ.get("SMS_WEBHOOK_SECRET", "")
+        self.webhook_key = webhook_key or secret_setting("SMS_WEBHOOK_SECRET")
         if not (self.endpoint and self.from_number):
             raise RuntimeError("ACS settings ACS_ENDPOINT/ACS_FROM_NUMBER are missing.")
 
