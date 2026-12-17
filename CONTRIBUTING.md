@@ -35,6 +35,7 @@ demo client, not the product name.
 - Python 3.13, ruff line length 120, type hints on all public functions.
 - Work on a branch and open a PR that follows `.github/pull_request_template.md` (What changed, Why, Design notes, How it was checked); never push to `main`.
 - Write PRs, commits and ADRs for an engineer reviewing the change: neutral, specific, no references to chat sessions or personal notes.
+- Commit as `Amir Khosravi <162892433+amir-khosravi@users.noreply.github.com>`; never rewrite history already on `main`.
 - Ask before deploying to Azure, sending a real SMS or anything that costs money.
 - Secrets live in Key Vault and reach the app through Key Vault references; never in app settings, GitHub or `infra/env/*.env`.
 - Pin third-party GitHub Actions to a full commit SHA with the version in a comment.
