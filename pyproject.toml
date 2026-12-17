@@ -67,7 +67,7 @@ branch = true
 show_missing = true
 skip_covered = true
 # A ratchet like the mypy list: CI fails below this. Raise it as tests are added, never lower it.
-# Target: 85% on domain code (audit plan).
+# Target: 85% on domain code.
 fail_under = 75
 
 [tool.ruff]
