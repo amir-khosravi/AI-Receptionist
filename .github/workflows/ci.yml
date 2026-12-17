@@ -1,5 +1,5 @@
 # Every pull request and every push to main runs the same checks as the local commit hook,
-# plus the tests against a real storage emulator and the Bicep build.
+# plus the tests against a real storage emulator and Redis, the chat API image and the Bicep build.
 # deploy.yml calls this workflow first, so nothing reaches Azure without passing it.
 name: CI
 
@@ -63,8 +63,14 @@ jobs:
           - 10000:10000
           - 10001:10001
           - 10002:10002
+      # Redis for the chat API state contract tests (chat-api/tests/test_api_state.py).
+      redis:
+        image: redis:8.2-alpine@sha256:c2f846a0f0768d6b8049518442de3de14b71e07e12a1450fcb2573602ac0dcf3
+        ports:
+          - 6379:6379
     env:
       AZURITE_CONNECTION_STRING: UseDevelopmentStorage=true
+      REDIS_TEST_URL: redis://localhost:6379/0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,7 +83,7 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked
 
-      - name: pytest (unit + Azurite contract tests)
+      - name: pytest (unit + Azurite and Redis contract tests)
         run: >-
           uv run pytest
           --cov --cov-report=term --cov-report=xml:coverage.xml
@@ -88,7 +94,7 @@ jobs:
         run: |
           if [ -f coverage.xml ]; then
             {
-              echo '### Coverage (backend/receptionist)'
+              echo '### Coverage (backend/receptionist, chat-api/chat_api)'
               echo '```'
               uv run coverage report --skip-covered
               echo '```'
@@ -103,6 +109,39 @@ jobs:
             coverage.xml
             pytest-results.xml
           retention-days: 14
+
+  container:
+    name: Chat API image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The same build and stack a developer runs: compose builds chat-api/Dockerfile and starts Redis.
+      - name: Build and start the compose stack
+        run: docker compose up --build --detach --wait --wait-timeout 120
+
+      - name: Smoke test the running container
+        run: |
+          set -euo pipefail
+          base=http://127.0.0.1:8787
+          curl --fail --silent "$base/healthz"
+          curl --fail --silent "$base/readyz"
+          reply=$(curl --fail --silent -X POST "$base/api/v1/chat" \
+            -H 'Content-Type: application/json' -d '{"message":"My kitchen sink is leaking"}')
+          echo "$reply" | jq -e '.status == "ok" and (.session_id | length) == 43' > /dev/null
+          curl --fail --silent -N -X POST "$base/api/v1/chat/stream" \
+            -H 'Content-Type: application/json' -d '{"message":"hello"}' | grep -q '^event: done'
+          test "$(docker compose exec -T chat-api id -u)" = 10001
+
+      - name: Image size
+        run: docker image ls --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep chat-api >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs
 
   bicep:
     name: Bicep build and lint

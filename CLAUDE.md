@@ -8,7 +8,8 @@ demo client, not the product name.
 ## Layout
 - `backend/`      Azure Functions app: triggers in `function_app.py`, domain in `receptionist/`, unit tests in `tests/`
 - `agent/`        agent prompt (`instructions.md`, single source) and the published version JSON
-- `web/`          website integration contract and the standalone chat test client
+- `chat-api/`     web chat backend (FastAPI container, uv workspace member): `chat_api/` package, `tests/`, `Dockerfile`
+- `web/`          website integration contract and the standalone chat test page
 - `infra/`        Bicep for azd (`azure.yaml` is at the repo root, with the postprovision/postdeploy hooks); `infra/env/*.env` are the dev/prod settings
 - `.github/workflows/` CI (`ci.yml`), security scans (`security.yml`), OIDC deploy dev then approved prod (`deploy.yml`)
 - `scripts/`      operator tooling; `scripts/e2e/` are live checks against Azure, never unit tests
@@ -16,12 +17,14 @@ demo client, not the product name.
 
 ## Commands (from the repo root)
 - `uv sync` — install locked dependencies (Python 3.13 from `.python-version`)
-- `uv run pytest` — unit tests (only `backend/tests` is collected)
+- `uv run pytest` — unit tests (`backend/tests` and `chat-api/tests` are collected)
 - `uv run ruff check . && uv run ruff format --check .`
 - `uv run mypy`
 - `uv run pre-commit run --all-files` — everything the commit hook runs
 - `az bicep build --file infra/main.bicep` and `az bicep lint --file infra/main.bicep` (CI fails on any warning)
 - `AZURITE_CONNECTION_STRING=UseDevelopmentStorage=true uv run pytest -m integration` — store contract tests against Azurite
+- `REDIS_TEST_URL=redis://localhost:6379/0 uv run pytest -m integration chat-api/tests` — chat state contract tests against Redis
+- `docker compose up --build` — chat API + Redis locally with the scripted agent, test page on http://localhost:8787
 
 ## Rules
 - The model proposes, the server decides: every state change and identity check lives in code, never only in the prompt.
@@ -29,6 +32,8 @@ demo client, not the product name.
 - Every state change goes through the state machine in `receptionist/models.py`; add the transition and a test.
 - Never log or return full phone numbers, tracking references or message bodies.
 - Tests use `MemoryStore`, `FakeGraph` and the injected clock; never call real Azure or send SMS from unit tests.
+  Chat API tests use `MemoryState` or fakeredis and a stub agent.
+- The browser talks only to the chat API; it holds no booking logic and no secrets.
 - Dependencies: `uv add`, never edit `backend/requirements.txt` (generated from `uv.lock`).
 - mypy has a ratchet list in `pyproject.toml`: remove a module once it passes, never add one.
 - New decision, new ADR in `docs/adr/` (copy `0000-template.md`).
