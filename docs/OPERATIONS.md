@@ -255,6 +255,25 @@ values locally. `AZURE_ENV_TYPE` (dev or prod) drives log retention, Key Vault p
 protection, maximum instances, alert severity, and whether the deployer gets direct
 data access (dev only).
 
+### Region
+
+New environments (`infra/env/dev.env`, `prod.env`) run in **Sweden Central**, Foundry
+included. The operator is in Italy, so the data and the operations stay in the EU, and
+Sweden Central is the EU region with the widest catalogue for what this template uses:
+Flex Consumption, Container Apps, Azure Managed Redis and the Foundry model deployments.
+Italy North (Milan) is closer, but it is a newer region with a smaller catalogue; it can be
+used once every service above is offered there. A few milliseconds of extra latency do not
+matter for a chat whose turns take seconds.
+
+Changing `AZURE_LOCATION` does not move an existing environment: the resource group and
+most resources are pinned to their region. Moving means a new azd environment and the
+data copied across (tables, Key Vault secrets, the Outlook authorization).
+
+`azd provision --preview` (and the deploy workflow's what-if step) fails before any change
+if a resource type or model is not offered in the chosen region, which is how a region change
+is checked. The model deployment uses the `GlobalStandard` SKU, which may process prompts in
+any region; for EU-only processing switch the deployment SKU to `DataZoneStandard`.
+
 ### Chat API in Azure
 
 `azd deploy` builds `chat-api/Dockerfile` in the environment's container registry (no local
