@@ -11,7 +11,7 @@ Website chat → safety check → live technician calendars → SMS to the techn
 [![Security](https://github.com/amir-khosravi/AI-Receptionist/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/amir-khosravi/AI-Receptionist/actions/workflows/security.yml)
 [![Azure Functions](https://img.shields.io/badge/Azure%20Functions-Flex%20Consumption-0078D4?logo=azurefunctions&logoColor=white)](https://learn.microsoft.com/azure/azure-functions/)
 [![Microsoft Foundry](https://img.shields.io/badge/Microsoft%20Foundry-Agent%20Service-5E5CE6?logo=microsoft&logoColor=white)](https://learn.microsoft.com/azure/ai-foundry/)
-[![MCP](https://img.shields.io/badge/MCP-8%20tools-111)](#the-mcp-tools)
+[![MCP](https://img.shields.io/badge/MCP-10%20tools-111)](#the-mcp-tools)
 [![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](#quick-start)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -56,7 +56,7 @@ Behind that last line an Outlook event was created in Michael's calendar and the
 flowchart LR
     W[🌐 Website chat widget<br/>no login] -->|HTTPS| B[Website backend<br/>session · rate limit]
     B -->|Entra identity| A[🤖 Foundry Agent<br/>gpt‑5‑mini · safety check · intake]
-    A -->|MCP + system key| F[⚡ Azure Functions MCP server<br/>8 tools]
+    A -->|MCP + system key| F[⚡ Azure Functions MCP server<br/>10 tools]
     F --> T[(Table Storage<br/>requests · audit · idempotency)]
     F -->|calendarView / create event| O[📅 Outlook calendars<br/>owner token, silent refresh]
     F -->|queue sms‑outbound| S[📱 SMS provider<br/>Twilio · ACS · mock]
@@ -83,11 +83,13 @@ sequenceDiagram
     Q->>TECH: "Nexroza job ABCD: Water heaters in M1B, Mon 4–8 PM. Reply YES / a time / NO"
     AG->>C: "Submitted — reference NX‑…, confirmation follows"
     TECH-->>MCP: "I can do 5:30 PM" (signed webhook → sms‑inbound)
+    MCP->>CAL: tentative hold 5:30–7:30 PM
+    MCP->>C: SMS (with consent): "Michael can come Mon at 5:30 PM"
     C->>AG: "Status of NX‑…? phone ends 0177"
     AG->>MCP: get_service_request_status → proposed 5:30 PM
     C->>AG: "Yes"
-    AG->>MCP: confirm_booking (ETag lock → re‑check calendar → create event)
-    MCP->>CAL: event created
+    AG->>MCP: confirm_booking (lease → re‑check calendar → hold becomes the booking)
+    MCP->>CAL: hold turned into the event (idempotent)
     AG->>C: "Confirmed: Michael, Mon 5:30 PM"
 ```
 
@@ -95,17 +97,26 @@ sequenceDiagram
 stateDiagram-v2
     [*] --> new
     new --> matching
-    matching --> awaiting_technician: SMS queued
-    awaiting_technician --> technician_proposed_time: reply "YES" / "5:30 PM"
+    matching --> awaiting_technician: SMS queued (emergency: 2 at once)
+    awaiting_technician --> technician_proposed_time: reply "YES" / "5:30 PM" → calendar hold
     awaiting_technician --> technician_declined: reply "NO"
-    awaiting_technician --> expired: no reply in 30 min
-    technician_declined --> awaiting_technician: next technician
-    expired --> awaiting_technician: next technician
-    expired --> failed: nobody left
-    technician_proposed_time --> awaiting_customer_confirmation: shown to customer
-    awaiting_customer_confirmation --> confirmed: customer accepts → Outlook event
+    awaiting_technician --> technician_timed_out: no reply (30 min, emergency 5)
+    technician_declined --> awaiting_technician: next technician (calendar re‑checked)
+    technician_timed_out --> awaiting_technician: next technician (calendar re‑checked)
+    technician_declined --> failed: nobody left
+    technician_timed_out --> failed: nobody left
+    technician_proposed_time --> awaiting_customer_confirmation: shown / texted to customer
+    awaiting_customer_confirmation --> confirming: customer accepts → lease taken
+    confirming --> confirmed: hold becomes the Outlook booking
+    confirming --> awaiting_customer_confirmation: Graph error or lease ran out → retry
+    confirming --> awaiting_technician: slot taken → ask for another time
     awaiting_customer_confirmation --> awaiting_technician: customer declines → ask again
-    confirmed --> [*]
+    awaiting_customer_confirmation --> expired: hold ran out (terminal)
+    confirmed --> cancelled: cancel_booking
+    confirmed --> matching: reschedule_booking
+    expired --> [*]
+    cancelled --> [*]
+    failed --> [*]
 ```
 
 ## The MCP tools
@@ -118,14 +129,18 @@ stateDiagram-v2
 | `find_matching_technicians` | skill · active · service area (postal FSA) · schedule · calendar · pending load · on‑call fallback |
 | `send_technician_request` | queues the SMS and **returns at once** — the agent never waits |
 | `get_service_request_status` | reference + callback phone → customer‑safe status and any proposed time |
-| `confirm_booking` | ETag‑locked, calendar re‑checked, Outlook event created, then — and only then — `confirmed` |
+| `confirm_booking` | short lease (`confirming`), calendar re‑checked, hold turned into the Outlook event exactly once, then — and only then — `confirmed` |
+| `cancel_booking` | cancels at any open stage, including a confirmed booking: removes the calendar entry, texts the technician |
+| `reschedule_booking` | moves a request or booking to a new window; checks availability **before** releasing the old time |
 | `list_technician_calendars` | technicians, skills, calendar presence |
 
 ## What makes it production‑grade
 
 - **Asynchronous by design** — no HTTP request or agent run ever waits for a human. Storage queues, signed webhooks, 5‑minute expiry sweeps, automatic fallback to the next technician, poison‑queue handling.
 - **Never invents availability** — the agent must call a tool before any availability claim; a tool failure is reported honestly ("live availability couldn't be checked"), never guessed.
-- **Says "confirmed" only after Outlook says so** — the booking is created with an ETag lock (4 concurrent confirmations → exactly one event) and re‑checks the calendar first.
+- **Says "confirmed" only after Outlook says so, and books exactly once** — confirmation takes a short lease (`confirming`) with an ETag write, re‑checks the calendar, turns the tentative hold into the booking, and gives any Graph create a deterministic `transactionId`, so a retry after a timeout or a crash cannot write a second event. A conflict that appears after the write is settled by a rule both writers apply (the older event keeps the slot). Regression tests stage each interleaving.
+- **The customer is pushed, not polled** — with consent, an SMS when a time is proposed, when it is booked, and when it cannot be scheduled; the proposed time is held on the technician's calendar while they decide.
+- **Deterministic technician replies** — no LLM reads inbound SMS. The parser takes the last time written, drops negated times, reads a bare hour inside the requested window, understands "tomorrow", and replies with a short clarification text instead of silently waiting (property‑tested with Hypothesis).
 - **Security first** — MCP endpoint behind a system key held in a Foundry connection (never in the browser), customers never sign in to Microsoft, tracking references are ~72‑bit random and stored hashed, second factor = callback phone, internal IDs never leave the server, provider webhooks validated (`X‑Twilio‑Signature` / HMAC), phone numbers and message IDs redacted in logs, no PII in alerts or SMS bodies, prompt‑injection hardened (plus Azure prompt shields).
 - **Owner authorizes once** — a PKCE public‑client flow (no client secret) stores a refresh token in a private blob; the server refreshes it silently. A 30‑minute heartbeat and Azure Monitor alerts tell you before the customer does.
 - **Observable** — status history per request, Application Insights markers (`SERVICE_REQUEST_FAILED`, `SMS_DELIVERY_FAILURE`, `POISON_MESSAGE`, `BOOKING_FAILED`, …), 4 alert rules for ≈ US$2/month.
@@ -198,7 +213,8 @@ docs/        operations runbook, architecture decision records (adr/), hero anim
 ## Roadmap
 
 - [ ] Customer‑side SMS OTP as the second factor (after a real SMS number is live)
-- [ ] Customer self‑service cancel / reschedule tool
+- [x] Customer self‑service cancel / reschedule tool
+- [ ] Customer can confirm a proposed time by replying to the SMS
 - [x] Key Vault references for provider secrets
 - [ ] RAG over pricing, warranty and FAQ policies
 - [ ] Multi‑tenant onboarding (one deployment, many businesses)

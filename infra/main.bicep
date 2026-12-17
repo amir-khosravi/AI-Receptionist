@@ -67,6 +67,21 @@ param maxTechnicianAttempts int = 3
 @description('Hours a proposed time is held for customer confirmation')
 param bookingHoldHours int = 12
 
+@description('Minutes on-call technicians have to answer an emergency request')
+param emergencyReplyTimeoutMinutes int = 5
+
+@description('Technicians texted at the same time for an emergency')
+param emergencyFanout int = 2
+
+@description('Minutes a proposed emergency time is held for customer confirmation')
+param emergencyHoldMinutes int = 60
+
+@description('Owner mobile number (E.164) for emergency alerts; empty turns the alert off')
+param ownerAlertPhone string = ''
+
+@description('Business name used in customer text messages')
+param brandName string = 'Nexroza Plumbing'
+
 @description('App Service Authentication behaviour for unauthenticated requests. The MCP endpoint is protected by the Functions system key instead, so anonymous must be allowed at the platform layer.')
 @allowed(['AllowAnonymous', 'Return401'])
 param unauthenticatedClientAction string = 'AllowAnonymous'
@@ -206,12 +221,17 @@ module api './app/api.bicep' = {
             TWILIO_AUTH_TOKEN: '${kvRef}twilio-auth-token)'
           }
         : {},
+      !empty(ownerAlertPhone) ? { OWNER_ALERT_PHONE: ownerAlertPhone } : {},
       {
         SMS_WEBHOOK_SECRET: '${kvRef}sms-webhook-secret)'
         SMS_PROVIDER: smsProvider
         TECHNICIAN_REPLY_TIMEOUT_MINUTES: string(technicianReplyTimeoutMinutes)
         MAX_TECHNICIAN_ATTEMPTS: string(maxTechnicianAttempts)
         BOOKING_HOLD_HOURS: string(bookingHoldHours)
+        EMERGENCY_REPLY_TIMEOUT_MINUTES: string(emergencyReplyTimeoutMinutes)
+        EMERGENCY_FANOUT: string(emergencyFanout)
+        EMERGENCY_HOLD_MINUTES: string(emergencyHoldMinutes)
+        BRAND_NAME: brandName
       }
     )
     virtualNetworkSubnetId: serviceVirtualNetwork.?outputs.appSubnetID ?? ''

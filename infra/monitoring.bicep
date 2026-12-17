@@ -166,7 +166,7 @@ resource workflowAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-previe
   tags: tags
   properties: {
     displayName: '${label}: service-request workflow failures'
-    description: 'SERVICE_REQUEST_FAILED / SMS_SEND_FAILED / SMS_DELIVERY_FAILURE / SMS_WEBHOOK_SIGNATURE_INVALID / POISON_MESSAGE / REQUEST_EXPIRED / BOOKING_FAILED markers in the last hour.'
+    description: 'SERVICE_REQUEST_FAILED / SMS_SEND_FAILED / SMS_DELIVERY_FAILURE / SMS_WEBHOOK_SIGNATURE_INVALID / POISON_MESSAGE / REQUEST_EXPIRED / TECHNICIAN_TIMED_OUT / BOOKING_FAILED / BOOKING_CONFLICT_AFTER_CREATE / CALENDAR_CLEANUP_FAILED markers in the last hour.'
     severity: 2 + severityOffset
     enabled: true
     evaluationFrequency: 'PT30M'
@@ -176,7 +176,7 @@ resource workflowAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-previe
     criteria: {
       allOf: [
         {
-          query: 'traces | where message startswith "SERVICE_REQUEST_FAILED" or message startswith "SMS_SEND_FAILED" or message startswith "SMS_DELIVERY_FAILURE" or message startswith "SMS_WEBHOOK_SIGNATURE_INVALID" or message startswith "POISON_MESSAGE" or message startswith "REQUEST_EXPIRED" or message startswith "BOOKING_FAILED"'
+          query: 'traces | where message startswith "SERVICE_REQUEST_FAILED" or message startswith "SMS_SEND_FAILED" or message startswith "SMS_DELIVERY_FAILURE" or message startswith "SMS_WEBHOOK_SIGNATURE_INVALID" or message startswith "POISON_MESSAGE" or message startswith "REQUEST_EXPIRED" or message startswith "BOOKING_FAILED" or message startswith "TECHNICIAN_TIMED_OUT" or message startswith "BOOKING_CONFLICT_AFTER_CREATE" or message startswith "CALENDAR_CLEANUP_FAILED"'
           timeAggregation: 'Count'
           operator: 'GreaterThan'
           threshold: 0
