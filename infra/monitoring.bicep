@@ -17,7 +17,7 @@ param appInsightsName string
 param environmentName string
 
 @description('prod alerts keep their severity; dev alerts are lowered two levels (Sev1 to Sev3, Sev2 to Sev4)')
-@allowed(['dev', 'prod'])
+@allowed(['demo', 'dev', 'prod'])
 param environmentType string
 
 param location string = resourceGroup().location

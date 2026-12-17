@@ -24,6 +24,8 @@ def test_cloud_environments_require_redis_and_the_real_agent() -> None:
         Settings(environment="dev", foundry_project_endpoint=ENDPOINT, redis_url="redis://r", test_client_dir="web")
 
     Settings(environment="prod", foundry_project_endpoint=ENDPOINT, redis_url="rediss://cache:6380")
+    with pytest.raises(ValidationError, match="fake agent"):
+        Settings(environment="demo", agent="fake", redis_url="redis://localhost:6379")
 
 
 def test_the_turn_lock_outlives_the_agent_timeout() -> None:

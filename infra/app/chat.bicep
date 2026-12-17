@@ -1,18 +1,18 @@
-// Chat API hosting: container registry, Container Apps environment and the chat container app.
+// Chat API hosting: Container Apps environment and the chat container app.
 //
-// The app runs with a user-assigned identity that can pull from the registry (AcrPull) and call
-// the Foundry agent (Azure AI User, assigned in foundry.bicep). No registry password, no keys.
-// Before the first `azd deploy` there is no image yet, so a public placeholder image runs with the
-// real configuration (port, env, sidecar) and no probes; `azd deploy` swaps in the real image, azd
-// records it (SERVICE_CHAT_IMAGE_NAME), and the next provision keeps it and adds the probes.
+// The image is the public one the deploy workflow publishes to GitHub Container Registry
+// (ghcr.io, free for public images), pinned by digest and passed in as `imageName`; there is no
+// registry resource to pay for and no registry credential. The app's user-assigned identity calls
+// the Foundry agent (Azure AI User, assigned in foundry.bicep) and signs in to managed Redis.
+// Without an image (a local `azd up` before anything was published) a public placeholder runs
+// with the real port and settings and no probes.
 
 param location string = resourceGroup().location
 param tags object = {}
 
-@allowed(['dev', 'prod'])
+@allowed(['demo', 'dev', 'prod'])
 param environmentType string
 
-param registryName string
 param environmentName string
 param appName string
 
@@ -24,7 +24,7 @@ param identityPrincipalId string
 @description('Log Analytics workspace that receives the container logs')
 param logAnalyticsWorkspaceId string
 
-@description('Image deployed by azd; empty before the first deploy')
+@description('Chat API image pinned by digest (ghcr.io/...@sha256:...); empty runs a placeholder')
 param imageName string = ''
 
 @description('Foundry project endpoint the chat API calls')
@@ -36,6 +36,9 @@ param agentName string
 @description('Comma-separated browser origins allowed by CORS (the client website)')
 param allowedOrigins string = ''
 
+@description('Agent turns per UTC day across all visitors; 0 is unlimited. Bounds model spend for a public demo.')
+param dailyTurnLimit int = 0
+
 @description('Redis URL for prod (Azure Managed Redis, Entra sign-in). Empty runs Redis as a sidecar (dev).')
 param managedRedisUrl string = ''
 
@@ -45,31 +48,6 @@ param redisSidecarImage string = 'docker.io/library/redis:8.2-alpine@sha256:c2f8
 var isProd = environmentType == 'prod'
 var deployed = !empty(imageName)
 var sidecarRedis = empty(managedRedisUrl)
-// AcrPull: pull images, nothing else.
-var acrPull = '7f951dda-4ed3-4680-a7ca-43fe172d538d'
-
-resource registry 'Microsoft.ContainerRegistry/registries@2025-04-01' = {
-  name: registryName
-  location: location
-  tags: tags
-  sku: {
-    name: 'Basic'
-  }
-  properties: {
-    adminUserEnabled: false // pulls use the managed identity; there is no registry password
-    anonymousPullEnabled: false
-  }
-}
-
-resource pullRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(registry.id, identityId, acrPull)
-  scope: registry
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', acrPull)
-    principalId: identityPrincipalId
-    principalType: 'ServicePrincipal'
-  }
-}
 
 resource environment 'Microsoft.App/managedEnvironments@2025-07-01' = {
   name: environmentName
@@ -112,6 +90,7 @@ var chatEnv = concat(
     { name: 'CHAT_ALLOWED_ORIGINS', value: allowedOrigins }
     // The ingress appends the caller's address to X-Forwarded-For; entries left of it are client-written.
     { name: 'CHAT_TRUSTED_PROXY_HOPS', value: '1' }
+    { name: 'CHAT_DAILY_TURN_LIMIT', value: string(dailyTurnLimit) }
     // Selects the user-assigned identity for DefaultAzureCredential (Foundry and Redis tokens).
     { name: 'AZURE_CLIENT_ID', value: identityClientId }
   ],
@@ -184,18 +163,12 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
         transport: 'auto'
         allowInsecure: false
       }
-      registries: [
-        {
-          server: registry.properties.loginServer
-          identity: identityId
-        }
-      ]
     }
     template: {
       containers: sidecarRedis ? [chatContainer, redisSidecar] : [chatContainer]
       scale: {
-        // Prod keeps one warm replica so a customer never waits for a cold start. With the dev sidecar,
-        // state is per replica, so dev stays on one replica (and scales to zero when idle).
+        // Prod keeps one warm replica so a customer never waits for a cold start. With the Redis sidecar
+        // (demo, dev) state is per replica, so the app stays on one replica and scales to zero when idle.
         minReplicas: isProd ? 1 : 0
         maxReplicas: sidecarRedis ? 1 : 5
         rules: [
@@ -211,10 +184,7 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
       }
     }
   }
-  dependsOn: [pullRole]
 }
 
 output appName string = app.name
 output url string = 'https://${app.properties.configuration.ingress.fqdn}'
-output registryEndpoint string = registry.properties.loginServer
-output registryName string = registry.name

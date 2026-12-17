@@ -42,5 +42,6 @@ demo client, not the product name.
 - Write PRs, commits and ADRs for an engineer reviewing the change: neutral, specific, no references to chat sessions or personal notes.
 - Commit as `Amir Khosravi <162892433+amir-khosravi@users.noreply.github.com>` with a `Co-Authored-By:` trailer for Claude; never rewrite history already on `main`.
 - Ask before deploying to Azure, sending a real SMS or anything that costs money.
+- The default deployment is the low-cost public `demo` (ADR 0014): keep every traffic-driven cost capped.
 - Secrets live in Key Vault and reach the app through Key Vault references; never in app settings, GitHub or `infra/env/*.env`.
 - Pin third-party GitHub Actions to a full commit SHA with the version in a comment.
