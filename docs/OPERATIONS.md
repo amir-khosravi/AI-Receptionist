@@ -255,21 +255,73 @@ values locally. `AZURE_ENV_TYPE` (dev or prod) drives log retention, Key Vault p
 protection, maximum instances, alert severity, and whether the deployer gets direct
 data access (dev only).
 
+### Region
+
+New environments (`infra/env/dev.env`, `prod.env`) run in **Sweden Central**, Foundry
+included. The operator is in Italy, so the data and the operations stay in the EU, and
+Sweden Central is the EU region with the widest catalogue for what this template uses:
+Flex Consumption, Container Apps, Azure Managed Redis and the Foundry model deployments.
+Italy North (Milan) is closer, but it is a newer region with a smaller catalogue; it can be
+used once every service above is offered there. A few milliseconds of extra latency do not
+matter for a chat whose turns take seconds.
+
+Changing `AZURE_LOCATION` does not move an existing environment: the resource group and
+most resources are pinned to their region. Moving means a new azd environment and the
+data copied across (tables, Key Vault secrets, the Outlook authorization).
+
+`azd provision --preview` (and the deploy workflow's what-if step) fails before any change
+if a resource type or model is not offered in the chosen region, which is how a region change
+is checked. The model deployment uses the `GlobalStandard` SKU, which may process prompts in
+any region; for EU-only processing switch the deployment SKU to `DataZoneStandard`.
+
+### Deployment profiles
+
+The same template deploys three kinds of environment; `AZURE_ENV_TYPE` picks one.
+
+| | demo (default) | dev | prod |
+| --- | --- | --- | --- |
+| Purpose | one public, live portfolio environment | test before prod | a business serving customers |
+| Chat API replicas | 0 to 1 (scale to zero) | 0 to 1 | 1 to 5 (one always warm) |
+| Redis | sidecar in the chat app | sidecar | Azure Managed Redis, Entra sign-in |
+| Model quota | 10k tokens/min | 50k | 50k |
+| Agent turns per day | 100 (`CHAT_DAILY_TURN_LIMIT`) | unlimited | unlimited |
+| Log ingestion cap | 1 GB/day | none | none |
+| Budget alert | 10/month | 25/month | 150/month |
+| Texts | mock, or real only to `SMS_REAL_ALLOWLIST` | mock | real provider |
+
+`deploy.yml` deploys `demo` unless the repository variable `AZURE_DEPLOY_MODE` is `dev-prod`.
+Moving from the demo to a business setup is a settings change, not a rewrite: switch the mode,
+create the `dev` and `prod` GitHub environments, and the same Bicep produces the larger shape.
+
+**What caps spend in the demo.** An Azure budget only sends alerts; Azure has no hard spending
+cap on pay-as-you-go subscriptions (only free-credit subscriptions such as the Free Trial or
+Visual Studio credits stop at their limit). So the template bounds every cost that scales with
+traffic: the chat app cannot exceed one replica, the model quota limits tokens per minute,
+the chat API refuses agent turns after the daily cap (status `daily_limit`), per-visitor rate
+limits still apply, and Log Analytics stops ingesting at its daily cap. The budget then alerts
+if anything else drifts.
+
 ### Chat API in Azure
 
-`azd deploy` builds `chat-api/Dockerfile` in the environment's container registry (no local
-Docker needed) and rolls the container app onto it. The first `azd provision` runs a public
-placeholder image until that first deploy; azd then remembers the image
-(`SERVICE_CHAT_IMAGE_NAME`) so later provisions keep it.
+The deploy workflow builds `chat-api/Dockerfile`, publishes it to GitHub Container Registry as a
+public image (`ghcr.io/<owner>/<repo>-chat-api`, free), and passes its digest to Bicep
+(`CHAT_IMAGE`), so a deploy runs exactly the image CI built and no Azure container registry is
+needed. A local `azd up` without `CHAT_IMAGE` runs a public placeholder; set it to a published
+digest to run the real app. The first time the image is published, check that the package is
+public (GitHub → Packages → the package → Package settings → visibility).
 
-| | dev | prod |
-| --- | --- | --- |
-| Redis | sidecar container in the app, state lost when the replica stops | Azure Managed Redis `Balanced_B0`, Entra sign-in, access keys disabled |
-| Replicas | 0 to 1 (scale to zero) | 1 to 5 (one always warm) |
-| Agent access | chat identity has Azure AI User on the Foundry account | same |
+Set the website origin before a cross-origin widget is used:
+`azd env set CHAT_ALLOWED_ORIGINS https://www.example.com`, then `azd provision`. The public
+URL is `azd env get-value SERVICE_CHAT_URL`.
 
-Set the website origin before customers use it: `azd env set CHAT_ALLOWED_ORIGINS https://www.example.com`,
-then `azd provision`. The public URL is `azd env get-value SERVICE_CHAT_URL`.
+### Texts in the demo
+
+`SMS_REAL_ALLOWLIST` (comma-separated E.164 numbers, a GitHub secret because a phone number is
+personal data) turns on demo texting: with a real provider (`SMS_PROVIDER=twilio`), only those
+numbers get real texts; every other text is recorded by the mock provider instead, and replies
+can be simulated through the signed mock webhook. Put your own phone on the list to receive the
+technician's text live during a demo; a visitor's number is never texted. A Twilio trial account
+also only texts verified numbers, which is a second guard.
 
 ### Existing environment `nexroza-calendar-mcp`
 
@@ -309,7 +361,7 @@ azd finds the existing environment.
 with OIDC (no Azure secret in GitHub). It does nothing until the one-time setup below is
 done and the repository variable `AZURE_DEPLOY_ENABLED` is `true`. See ADR 0006.
 
-One-time setup, per environment (`dev`, then `prod`):
+One-time setup, per environment (`demo`; or `dev`, then `prod` with `AZURE_DEPLOY_MODE=dev-prod`):
 
 1. **Identity.** Create an Entra app registration (for example `gh-ai-receptionist-dev`)
    and add a federated credential: issuer `https://token.actions.githubusercontent.com`,
@@ -321,9 +373,10 @@ One-time setup, per environment (`dev`, then `prod`):
 3. **Graph permission.** `infra/app/entra.bicep` creates an app registration, so grant the
    application permission `Application.ReadWrite.OwnedBy` on Microsoft Graph, with admin
    consent.
-4. **GitHub environment.** Settings → Environments → `dev` / `prod`. Variables
+4. **GitHub environment.** Settings → Environments → `demo` (or `dev` / `prod`). Variables
    `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, optionally
-   `GRAPH_CLIENT_ID`; secret `ALERT_EMAIL` (optional). On **prod**, add yourself under
+   `GRAPH_CLIENT_ID`, `SMS_PROVIDER`, `TWILIO_ACCOUNT_SID`, `TWILIO_FROM_NUMBER`; secrets
+   `ALERT_EMAIL` and `SMS_REAL_ALLOWLIST` (both optional). On **prod**, add yourself under
    *Required reviewers* and limit deployment branches to `main`.
 5. Set the repository variable `AZURE_DEPLOY_ENABLED=true`.
 
@@ -510,20 +563,26 @@ no traffic. Emails go to the action group `ag-<environment>`; alerts carry marke
 
 ## Cost (approximate, monthly)
 
-Flex Consumption Function App (timers ≈ 10k executions/month, tools, queues) ≈ US$0–1;
-storage (blob + tables + queues, tiny volume) < US$1; Log Analytics (30-day
-retention) ≈ US$1–3; alert rules ≈ US$2; Foundry `gpt-5-mini` pay-per-token
-(a few cents per hundred conversations). Real SMS (not yet enabled): Twilio
-Canadian local number ≈ US$1.15/month + ≈ US$0.0083/segment; ACS toll-free
-≈ US$2/month + ≈ US$0.0075/message. Key Vault (standard, a few thousand
-operations) < US$0.10. Each azd environment (dev, prod) costs the above separately.
+Prices change and differ by region; these are estimates as of December 2026, not quotes.
 
-Chat API (`chat-api/`, Container Apps): a Basic container registry is about
-US$5/month per environment. In dev the app scales to zero and Redis is a sidecar,
-so an idle dev environment adds little beyond the registry (the monthly Container
-Apps free grant covers light use). Prod keeps one replica warm (0.5 vCPU, 1 GiB,
-billed at the idle rate when quiet) and adds Azure Managed Redis `Balanced_B0`, the
-largest new fixed cost; check the current
+**Demo environment (the default).** Expected US$1–3 a month at portfolio traffic.
+
+| Item | Why it is cheap | Estimate |
+| --- | --- | --- |
+| Chat API (Container Apps, Consumption) | scales to zero; the monthly free grant (180,000 vCPU-seconds, 360,000 GiB-seconds, 2 million requests) covers demo use | US$0 |
+| Functions (Flex Consumption) | pay per execution with a free grant; the one-minute sweep timer stays small | US$0–1 |
+| Foundry `gpt-5-mini` | pay per token, a cent or two per conversation; at most 100 turns a day | US$0–2 typical; worst case about US$7 if the daily cap is hit every day |
+| Storage, Key Vault | tiny volume | < US$1 |
+| Log Analytics, Application Insights | under the 5 GB/month free allowance; capped at 1 GB/day | US$0 |
+| Container image | public on ghcr.io | US$0 |
+| Managed identities, Entra app, budget | no charge | US$0 |
+| Alert rules (only if `ALERT_EMAIL` is set) | log alert rules bill per rule | about US$2–5 |
+| Real texts (optional) | Twilio trial credit, or a number at about US$1/month plus about US$0.01 per text | US$0–2 |
+
+**Business setup (dev + prod).** Each environment pays the items above. Prod also keeps one chat
+replica warm (0.5 vCPU, 1 GiB at the idle rate) and runs Azure Managed Redis `Balanced_B0`, which
+is its largest fixed cost; check the current
 [Container Apps](https://azure.microsoft.com/pricing/details/container-apps/) and
-[Managed Redis](https://azure.microsoft.com/pricing/details/managed-redis/) prices
-for your region before the first prod deploy.
+[Managed Redis](https://azure.microsoft.com/pricing/details/managed-redis/) prices before the
+first prod deploy. Real SMS: Twilio Canadian local number about US$1.15/month plus about
+US$0.0083 a segment; ACS toll-free about US$2/month plus about US$0.0075 a message.

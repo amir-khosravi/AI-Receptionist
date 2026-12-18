@@ -44,6 +44,7 @@ issue, or one that expired (24 h idle), starts a new session; always keep the id
 | 409 | `busy` | A turn for this session is still running | Wait for the running answer |
 | 413 / 411 | `invalid` | Body too large / no `Content-Length` | Same as 400 |
 | 429 | `rate_limited` | Too many messages (per session and per client) | Disable send for `retry_after_seconds` (also in `Retry-After`) |
+| 429 | `daily_limit` | The deployment's daily turn cap is used up (public demo) | Show `reply`; sending works again after midnight UTC |
 | 503 | `unavailable` | Agent failed or timed out | Show `reply`, offer retry; the conversation is unchanged |
 
 Every non-2xx body has the same shape (`status`, `reply`, and `session_id` once one exists).

@@ -8,6 +8,7 @@ import logging
 import pytest
 from conftest import Clock, RecordingAgent, unavailable
 from fastapi.testclient import TestClient
+from httpx2 import Response
 
 from chat_api.agent import ContentFiltered
 from chat_api.state import MemoryState
@@ -221,3 +222,37 @@ def test_client_limit_uses_the_address_the_trusted_proxy_saw(client: TestClient,
     # The client forges the left-hand entries; the ingress appends the real address on the right.
     assert [send(f"10.0.0.{n}, 203.0.113.7") for n in range(6)] == [200] * 5 + [429]
     assert send("203.0.113.8") == 200
+
+
+def test_daily_turn_cap_applies_across_all_clients_until_midnight_utc(
+    client: TestClient, settings, clock: Clock, agent: RecordingAgent
+) -> None:
+    settings.daily_turn_limit = 3
+    settings.rate_limit_messages = 100
+    clock.now = 1_800_000_000.0 - (1_800_000_000.0 % 86_400) + 3600  # 01:00 UTC
+
+    settings.trusted_proxy_hops = 1
+
+    def send(address: str) -> Response:
+        return client.post(URL, json={"message": "hi"}, headers={"X-Forwarded-For": address})
+
+    statuses = [send(f"203.0.113.{n}").status_code for n in range(3)]
+    capped = send("198.51.100.1")
+
+    assert statuses == [200, 200, 200]
+    assert capped.status_code == 429
+    assert capped.json()["status"] == "daily_limit"
+    assert capped.json()["retry_after_seconds"] == 23 * 3600
+    assert len(agent.calls) == 3
+
+    clock.advance(23 * 3600)
+    assert send("198.51.100.1").status_code == 200
+
+
+def test_requests_refused_earlier_do_not_use_the_daily_cap(client: TestClient, settings, state: MemoryState) -> None:
+    settings.daily_turn_limit = 3
+
+    for _ in range(5):
+        client.post(URL, json={"message": ""})
+
+    assert client.post(URL, json={"message": "hi"}).status_code == 200

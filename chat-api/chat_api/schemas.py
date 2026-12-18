@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-Status = Literal["ok", "filtered", "invalid", "rate_limited", "busy", "unavailable"]
+Status = Literal["ok", "filtered", "invalid", "rate_limited", "daily_limit", "busy", "unavailable"]
 
 
 class ChatRequest(BaseModel):

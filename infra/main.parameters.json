@@ -72,10 +72,19 @@
       "value": "${CHAT_ALLOWED_ORIGINS}"
     },
     "chatImageName": {
-      "value": "${SERVICE_CHAT_IMAGE_NAME}"
+      "value": "${CHAT_IMAGE}"
     },
     "existingFoundryProjectEndpoint": {
       "value": "${EXISTING_FOUNDRY_PROJECT_ENDPOINT}"
+    },
+    "chatDailyTurnLimit": {
+      "value": "${CHAT_DAILY_TURN_LIMIT=0}"
+    },
+    "smsRealAllowlist": {
+      "value": "${SMS_REAL_ALLOWLIST}"
+    },
+    "budgetMonthlyAmount": {
+      "value": "${BUDGET_MONTHLY_AMOUNT=0}"
     }
   }
 }
