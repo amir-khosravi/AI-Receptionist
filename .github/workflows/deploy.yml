@@ -1,6 +1,10 @@
-# Continuous delivery: every push to main that passes CI goes to dev, then waits for a
-# person to approve prod. The approval is a required reviewer on the GitHub "prod"
-# environment (Settings > Environments), so it cannot be skipped from this file.
+# Continuous delivery: every push to main that passes CI publishes the chat API image to
+# ghcr.io and deploys it.
+#
+# Two modes, chosen by the repository variable AZURE_DEPLOY_MODE:
+#   demo (default)  one public, low-cost environment ("demo"): scale to zero, cost limits
+#   dev-prod        dev, then a person approves prod; the approval is a required reviewer on
+#                   the GitHub "prod" environment, so it cannot be skipped from this file
 #
 # Off until the Azure side is set up: set the repository variable AZURE_DEPLOY_ENABLED=true
 # after the one-time setup in docs/OPERATIONS.md ("Continuous deployment").
@@ -27,25 +31,79 @@ jobs:
     name: CI
     uses: ./.github/workflows/ci.yml
 
-  dev:
-    name: Dev
+  # The chat API image, public on ghcr.io (free), referenced by digest so a deploy runs exactly
+  # what CI tested. No container registry is provisioned in Azure.
+  image:
+    name: Publish chat API image
     needs: ci
     if: vars.AZURE_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      ref: ${{ steps.push.outputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and push
+        id: push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${REPO,,}-chat-api"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker build -f chat-api/Dockerfile \
+            --label "org.opencontainers.image.source=https://github.com/${REPO}" \
+            --label "org.opencontainers.image.revision=${SHA}" \
+            -t "${image}:${SHA}" -t "${image}:main" .
+          docker push "${image}:${SHA}"
+          docker push "${image}:main"
+          ref="$(docker image inspect --format '{{index .RepoDigests 0}}' "${image}:${SHA}")"
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+          echo "Published \`${ref}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  demo:
+    name: Demo
+    needs: image
+    if: vars.AZURE_DEPLOY_MODE != 'dev-prod'
     permissions:
       contents: read
       id-token: write # OIDC token for Azure; no Azure secret is stored in GitHub
     uses: ./.github/workflows/azd-environment.yml
     with:
+      environment: demo
+      chat_image: ${{ needs.image.outputs.ref }}
+    secrets: inherit
+
+  dev:
+    name: Dev
+    needs: image
+    if: vars.AZURE_DEPLOY_MODE == 'dev-prod'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/azd-environment.yml
+    with:
       environment: dev
+      chat_image: ${{ needs.image.outputs.ref }}
     secrets: inherit
 
   prod:
     name: Prod
-    needs: dev
+    needs: [image, dev]
     permissions:
       contents: read
       id-token: write
     uses: ./.github/workflows/azd-environment.yml
     with:
       environment: prod
+      chat_image: ${{ needs.image.outputs.ref }}
     secrets: inherit

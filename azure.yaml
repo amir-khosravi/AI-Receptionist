@@ -7,16 +7,8 @@ services:
     project: ./backend
     language: python
     host: function
-  # Web chat backend (chat-api/). Built from the repository root because uv.lock lives there;
-  # remoteBuild builds in the registry, so no local Docker is needed to deploy.
-  chat:
-    project: ./chat-api
-    language: docker
-    host: containerapp
-    docker:
-      path: ./Dockerfile
-      context: ..
-      remoteBuild: true
+  # The chat API (chat-api/) is not an azd service: the deploy workflow publishes its image to
+  # ghcr.io and Bicep runs it (CHAT_IMAGE), so no container registry is provisioned.
 
 # One command builds the whole system: `azd up` = provision (Bicep) + deploy (code) + these hooks.
 # Hooks run with the azd environment (Bicep outputs included) as environment variables.

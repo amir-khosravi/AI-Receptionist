@@ -5,8 +5,8 @@ targetScope = 'subscription'
 @description('Name of the environment which is used to generate a short unique hash used in all resources.')
 param environmentName string
 
-@description('dev or prod. Sizes, retention, purge protection, alert severity and deployer data access follow from it (see infra/env/*.env).')
-@allowed(['dev', 'prod'])
+@description('demo, dev or prod. Sizes, retention, purge protection, alert severity, deployer data access and cost limits follow from it (see infra/env/*.env).')
+@allowed(['demo', 'dev', 'prod'])
 param environmentType string = 'dev'
 
 @description('References application or service contact information from a Service or Asset Management database')
@@ -85,8 +85,17 @@ param chatAllowedOrigins string = ''
 @description('Foundry project endpoint for the chat API when foundryEnabled is false (a project managed outside this template). Its identity must then be granted Azure AI User there by hand.')
 param existingFoundryProjectEndpoint string = ''
 
-@description('Chat API image deployed by azd (SERVICE_CHAT_IMAGE_NAME); empty before the first deploy')
+@description('Chat API image pinned by digest, published by the deploy workflow (ghcr.io/...@sha256:...); empty runs a placeholder')
 param chatImageName string = ''
+
+@description('Agent turns per UTC day across all chat visitors; 0 is unlimited')
+param chatDailyTurnLimit int = 0
+
+@description('Comma-separated E.164 numbers that receive real SMS; every other message is only recorded (demo mode). Personal data: set it from a GitHub secret, never in infra/env.')
+param smsRealAllowlist string = ''
+
+@description('Monthly cost budget for the resource group, in the billing currency; 0 skips the budget')
+param budgetMonthlyAmount int = 0
 
 @description('Business name used in customer text messages')
 param brandName string = 'Nexroza Plumbing'
@@ -231,6 +240,7 @@ module api './app/api.bicep' = {
           }
         : {},
       !empty(ownerAlertPhone) ? { OWNER_ALERT_PHONE: ownerAlertPhone } : {},
+      !empty(smsRealAllowlist) ? { SMS_REAL_ALLOWLIST: smsRealAllowlist } : {},
       {
         SMS_WEBHOOK_SECRET: '${kvRef}sms-webhook-secret)'
         SMS_PROVIDER: smsProvider
@@ -378,6 +388,8 @@ module logAnalytics 'br/public:avm/res/operational-insights/workspace:0.11.1' = 
     location: location
     tags: tags
     dataRetention: isProd ? 90 : 30
+    // The demo caps log ingestion at 1 GB a day (the module takes whole GB), far above its real volume.
+    dailyQuotaGb: environmentType == 'demo' ? 1 : -1
   }
 }
 
@@ -390,6 +402,17 @@ module appInsights 'br/public:avm/res/insights/component:0.6.0' = {
     tags: tags
     workspaceResourceId: logAnalytics.outputs.resourceId
     disableLocalAuth: true
+  }
+}
+
+// Cost budget with email alerts (alerts only: the limits above are what cap spend)
+module budget 'app/budget.bicep' = if (budgetMonthlyAmount > 0) {
+  name: 'budget'
+  scope: rg
+  params: {
+    name: 'budget-${environmentName}'
+    amount: budgetMonthlyAmount
+    contactEmails: !empty(alertEmail) ? [alertEmail] : []
   }
 }
 
@@ -455,7 +478,6 @@ module chat 'app/chat.bicep' = {
     location: location
     tags: tags
     environmentType: environmentType
-    registryName: '${abbrs.containerRegistryRegistries}${resourceToken}'
     environmentName: '${abbrs.appManagedEnvironments}${resourceToken}'
     appName: '${abbrs.appContainerApps}chat-${resourceToken}'
     identityId: chatIdentity.outputs.resourceId
@@ -466,6 +488,7 @@ module chat 'app/chat.bicep' = {
     foundryProjectEndpoint: foundry.?outputs.projectEndpoint ?? existingFoundryProjectEndpoint
     agentName: 'Plumbing-Service-Coordinator'
     allowedOrigins: chatAllowedOrigins
+    dailyTurnLimit: chatDailyTurnLimit
     managedRedisUrl: chatRedis.?outputs.url ?? ''
   }
 }
@@ -499,8 +522,7 @@ output CONFIGURED_REDIRECT_URIS array = entraApp.outputs.configuredRedirectUris
 output AUTH_REDIRECT_URI string = entraApp.outputs.authRedirectUri
 
 // Foundry outputs (read by the azd postdeploy hook; empty when foundryEnabled is false)
-// Chat API (azd reads AZURE_CONTAINER_REGISTRY_ENDPOINT to push the image)
-output AZURE_CONTAINER_REGISTRY_ENDPOINT string = chat.outputs.registryEndpoint
+// Chat API
 output SERVICE_CHAT_NAME string = chat.outputs.appName
 output SERVICE_CHAT_URL string = chat.outputs.url
 output CHAT_IDENTITY_PRINCIPAL_ID string = chatIdentity.outputs.principalId

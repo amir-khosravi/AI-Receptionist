@@ -34,6 +34,7 @@ log = logging.getLogger("chat_api")
 
 INVALID_REPLY = "Please enter a message (up to {limit} characters)."
 RATE_LIMITED_REPLY = "You're sending messages too quickly. Please wait a minute and try again."
+DAILY_LIMIT_REPLY = "This demo has reached its message limit for today. Please come back tomorrow."
 BUSY_REPLY = "Still working on your last message. Please wait for the answer."
 FILTERED_REPLY = "Sorry, I couldn't process that. Please rephrase it, or call our office."
 UNAVAILABLE_REPLY = "Sorry, I'm having trouble right now. Please try again in a minute, or call our office."
@@ -202,6 +203,19 @@ def create_app(settings: Settings, services: Services | None = None) -> FastAPI:
                 return _body(
                     "rate_limited",
                     RATE_LIMITED_REPLY,
+                    429,
+                    session.id,
+                    retry_after_seconds=decision.retry_after_seconds,
+                )
+
+        # Counted last, so requests refused above do not use up the day's budget.
+        if settings.daily_turn_limit:
+            decision = await svc.state.hit("global:turns", settings.daily_turn_limit, 86_400)
+            if not decision.allowed:
+                _log_turn(request, session.id, "daily_limit", started)
+                return _body(
+                    "daily_limit",
+                    DAILY_LIMIT_REPLY,
                     429,
                     session.id,
                     retry_after_seconds=decision.retry_after_seconds,

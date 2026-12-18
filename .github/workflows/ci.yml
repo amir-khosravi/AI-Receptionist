@@ -157,7 +157,7 @@ jobs:
       # The deploy workflow loads these; a missing file only shows up at deploy time otherwise.
       - name: Environment settings files
         run: |
-          for env in dev prod; do
+          for env in demo dev prod; do
             file="infra/env/${env}.env"
             test -f "$file" || { echo "::error file=$file::missing"; exit 1; }
             for key in AZURE_ENV_NAME AZURE_ENV_TYPE AZURE_LOCATION; do

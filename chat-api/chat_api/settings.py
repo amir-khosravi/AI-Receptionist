@@ -14,7 +14,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="CHAT_", extra="ignore")
 
-    environment: Literal["local", "dev", "prod"] = "local"
+    environment: Literal["local", "demo", "dev", "prod"] = "local"
     # "fake" is a scripted agent for local and frontend work without Azure; refused outside local.
     agent: Literal["foundry", "fake"] = "foundry"
     foundry_project_endpoint: str = ""
@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     max_body_bytes: int = Field(default=16_384, ge=1024)
     rate_limit_messages: int = Field(default=20, ge=1)
     rate_limit_window_seconds: int = Field(default=300, ge=1)
+    # Agent turns allowed per UTC day across all clients; 0 turns the cap off. Bounds the model
+    # spend of a public demo: once reached, turns are refused until midnight UTC.
+    daily_turn_limit: int = Field(default=0, ge=0)
     session_ttl_seconds: int = Field(default=86_400, ge=60)
     # Upper bound on one agent turn; a second message in the same session waits for nothing and gets 409.
     session_lock_seconds: int = Field(default=90, ge=1)
