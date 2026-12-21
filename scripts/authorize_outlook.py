@@ -142,8 +142,11 @@ def _fail(message: str, code: int = 1) -> None:
 
 
 def _blob_client(args: argparse.Namespace):
-    credential = ChainedTokenCredential(AzureCliCredential(), AzureDeveloperCliCredential())
-    service = BlobServiceClient(f"https://{args.storage_account}.blob.core.windows.net", credential=credential)
+    if args.storage_connection_string:
+        service = BlobServiceClient.from_connection_string(args.storage_connection_string)
+    else:
+        credential = ChainedTokenCredential(AzureCliCredential(), AzureDeveloperCliCredential())
+        service = BlobServiceClient(f"https://{args.storage_account}.blob.core.windows.net", credential=credential)
     container = service.get_container_client(args.container)
     if not container.exists():
         container.create_container()
@@ -184,6 +187,20 @@ def _describe_account(token: str) -> None:
         print("  All three technician calendars found.")
 
 
+def _create_missing_calendars(token: str) -> None:
+    calendars = _graph_get(token, "/me/calendars", {"$select": "name", "$top": "100"})
+    existing = {c["name"] for c in calendars.get("value", [])}
+    for name in TECHNICIANS:
+        if name in existing:
+            continue
+        response = requests.post(
+            f"{GRAPH}/me/calendars", headers={"Authorization": f"Bearer {token}"}, json={"name": name}, timeout=30
+        )
+        if not response.ok:
+            raise RuntimeError(f"Creating calendar {name!r} -> HTTP {response.status_code}")
+        print(f"  Created calendar: {name}")
+
+
 def _silent_check(serialized_cache: str, args: argparse.Namespace) -> None:
     """Simulate the Function App: cache -> silent token (forced refresh)."""
     cache = msal.SerializableTokenCache()
@@ -210,13 +227,20 @@ def main() -> None:
     parser.add_argument("--storage-account", default=DEFAULT_STORAGE_ACCOUNT)
     parser.add_argument("--container", default=DEFAULT_CONTAINER)
     parser.add_argument("--blob", default=DEFAULT_BLOB)
+    parser.add_argument(
+        "--storage-connection-string",
+        help="Store the token cache here instead of --storage-account (the local emulator: UseDevelopmentStorage=true).",
+    )
+    parser.add_argument(
+        "--create-calendars", action="store_true", help="Create the technician calendars that do not exist yet."
+    )
     parser.add_argument("--verify-only", action="store_true", help="Only test the cache already in blob storage.")
     parser.add_argument("--no-upload", action="store_true", help="Authorize and verify but do not upload.")
     args = parser.parse_args()
 
     blob = None
     if not args.no_upload or args.verify_only:
-        print("Connecting to Azure Storage with your az login identity...")
+        print("Connecting to the storage that holds the sign-in...")
         blob = _blob_client(args)
 
     if args.verify_only:
@@ -244,6 +268,8 @@ def main() -> None:
 
     print("Authorization succeeded. Checking Microsoft Graph access:")
     try:
+        if args.create_calendars:
+            _create_missing_calendars(result["access_token"])
         _describe_account(result["access_token"])
     except RuntimeError as exc:
         _fail(str(exc))
@@ -254,7 +280,7 @@ def main() -> None:
         return
 
     blob.upload_blob(serialized, overwrite=True)
-    print(f"\nUploaded token cache to {args.storage_account}/{args.container}/{args.blob}")
+    print(f"\nStored the token cache in {args.container}/{args.blob}")
 
     print("Re-reading the uploaded cache and forcing a silent refresh (what the Function App does):")
     _silent_check(blob.download_blob().readall().decode("utf-8"), args)

@@ -31,13 +31,14 @@ import logging
 import os
 import uuid
 from datetime import datetime
+from typing import List  # noqa: UP035
 
 import azure.functions as func
 
 from receptionist import models as m
 from receptionist.graph import GraphClient, GraphError, OutlookAuthorizationError, day_status
 from receptionist.seed import seed as seed_data
-from receptionist.sms import InboundSms, WebhookSignatureError, get_provider
+from receptionist.sms import DeliveryUpdate, InboundSms, WebhookSignatureError, get_provider
 from receptionist.store import TableStore
 from receptionist.util import iso_utc, mask_id, redact_phone
 from receptionist.workflow import CALENDAR_QUEUE, INBOUND_QUEUE, OUTBOUND_QUEUE, Queue, Workflow, azure_queue_sender
@@ -153,7 +154,9 @@ def get_technician_work_status(date: str) -> str:
 @app.mcp_tool()
 @app.mcp_tool_property(arg_name="customer_name", description="Customer's name.", is_required=True)
 @app.mcp_tool_property(
-    arg_name="callback_phone", description="Customer callback phone number (North American).", is_required=True
+    arg_name="callback_phone",
+    description="Customer callback phone number: North American, or international starting with + and the country code.",
+    is_required=True,
 )
 @app.mcp_tool_property(arg_name="address", description="Service address (street, city).", is_required=True)
 @app.mcp_tool_property(
@@ -404,12 +407,19 @@ def reschedule_booking(
 # --------------------------------------------------------------------------- #
 
 
-@app.route(route="sms/inbound", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="sms/inbound", methods=["GET", "POST"], auth_level=func.AuthLevel.ANONYMOUS)
 @app.queue_output(arg_name="outbox", queue_name=INBOUND_QUEUE, connection="AzureWebJobsStorage")
-def sms_inbound(req: func.HttpRequest, outbox: func.Out[str]) -> func.HttpResponse:
+# typing.List: the Functions worker refuses to load a function annotated with the builtin list[str].
+def sms_inbound(req: func.HttpRequest, outbox: func.Out[List[str]]) -> func.HttpResponse:  # noqa: UP006
     """Provider webhook. Validates the provider signature, then enqueues. Anonymous at the
     platform level because providers cannot send function keys; the signature is the auth."""
     provider = get_provider()
+    if req.method == "GET":  # Meta's handshake when the WhatsApp webhook is registered
+        verify = getattr(provider, "verify_subscription", None)
+        challenge = verify(dict(req.params)) if verify else None
+        if challenge is None:
+            return func.HttpResponse("forbidden", status_code=403)
+        return func.HttpResponse(challenge, mimetype="text/plain")
     raw = req.get_body()
     # Event Grid subscription validation handshake (ACS)
     if req.headers.get("aeg-event-type") == "SubscriptionValidation":
@@ -433,7 +443,13 @@ def sms_inbound(req: func.HttpRequest, outbox: func.Out[str]) -> func.HttpRespon
             redact_phone(inbound.from_phone),
             mask_id(inbound.provider_message_id),
         )
-        outbox.set(json.dumps(inbound.__dict__))
+    if messages:
+        # One set() with the whole list: a second set() would replace the first.
+        outbox.set([json.dumps(inbound.__dict__) for inbound in messages])
+    if hasattr(provider, "parse_deliveries"):
+        with contextlib.suppress(WebhookSignatureError):  # a simulated reply, signed for the mock
+            for update in provider.parse_deliveries(dict(req.headers), raw):
+                workflow().record_delivery(provider.name, update)
     if provider.name == "twilio":
         return func.HttpResponse("<Response></Response>", mimetype="text/xml")
     return _json({"accepted": len(messages)})
@@ -453,27 +469,7 @@ def sms_status(req: func.HttpRequest) -> func.HttpResponse:
     except (ValueError, KeyError):
         return func.HttpResponse("bad request", status_code=400)
     if sid:
-        wf = workflow()
-        for attempt in wf.store.query("SmsMessages", f"provider_message_id eq '{sid}'", limit=1):
-            attempt.update(
-                status=status_text or attempt.get("status"), error=str(error_code or ""), updated_at=iso_utc()
-            )
-            wf.store.update("SmsMessages", attempt)
-            level = logger.error if status_text in ("failed", "undelivered") else logger.info
-            level(
-                "SMS_DELIVERY_STATUS provider=%s status=%s error=%s request=%s",
-                provider.name,
-                status_text,
-                error_code or "",
-                attempt["PartitionKey"][-8:],
-            )
-            if status_text in ("failed", "undelivered"):
-                logger.error(
-                    "SMS_DELIVERY_FAILURE request=%s technician=%s error=%s",
-                    attempt["PartitionKey"][-8:],
-                    attempt.get("technician_id"),
-                    error_code,
-                )
+        workflow().record_delivery(provider.name, DeliveryUpdate(sid, status_text, error_code))
     return func.HttpResponse("", status_code=204)
 
 

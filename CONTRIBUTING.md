@@ -25,6 +25,7 @@ demo client, not the product name.
 - `AZURITE_CONNECTION_STRING=UseDevelopmentStorage=true uv run pytest -m integration` — store contract tests against Azurite
 - `REDIS_TEST_URL=redis://localhost:6379/0 uv run pytest -m integration chat-api/tests` — chat state contract tests against Redis
 - `docker compose up --build` — chat API + Redis locally with the scripted agent, test page on http://localhost:8787
+- `uv run scripts/live_local.py` — the booking backend on this computer against the real agent, Outlook and WhatsApp (`docs/LOCAL_LIVE.md`)
 
 ## Rules
 - The model proposes, the server decides: every state change and identity check lives in code, never only in the prompt.

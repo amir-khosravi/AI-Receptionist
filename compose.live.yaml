@@ -1,0 +1,70 @@
+# The booking backend on a developer machine, connected to the real services: the Foundry agent
+# reaches it through an ngrok tunnel, calendars are real Outlook, messages are real.
+# Driven by `uv run scripts/live_local.py` (docs/LOCAL_LIVE.md), which writes .env.live:
+#   docker compose --env-file .env.live -f compose.live.yaml up --build
+name: ai-receptionist-live
+
+services:
+  storage:
+    # Azure Storage emulator: tables, queues and the Outlook token cache, kept in a volume.
+    image: mcr.microsoft.com/azure-storage/azurite:3.38.0
+    command: azurite --location /data --blobHost 0.0.0.0 --queueHost 0.0.0.0 --tableHost 0.0.0.0 --skipApiVersionCheck
+    ports:
+      - "127.0.0.1:10000:10000" # blob: scripts/authorize_outlook.py stores the token cache here
+    volumes:
+      - storage:/data
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "10002"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+  functions:
+    build: ./backend
+    ports:
+      - "127.0.0.1:7071:80"
+    environment:
+      # The emulator's published development account, not a secret.
+      AzureWebJobsStorage: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://storage:10000/devstoreaccount1;QueueEndpoint=http://storage:10001/devstoreaccount1;TableEndpoint=http://storage:10002/devstoreaccount1;"
+      # The tunnel makes this host public, so its keys are enforced exactly as in Azure.
+      AzureWebJobsSecretStorageType: files
+      # The image ships this bundle; the preview bundle in host.json would be downloaded on every start.
+      AzureFunctionsJobHost__extensionBundle__id: Microsoft.Azure.Functions.ExtensionBundle
+      AzureFunctionsJobHost__Logging__Console__IsEnabled: "true"
+      PUBLIC_BASE_URL: https://${NGROK_DOMAIN:?run scripts/live_local.py init}
+      GRAPH_CLIENT_ID: ${GRAPH_CLIENT_ID:-}
+      SMS_PROVIDER: ${SMS_PROVIDER:-mock}
+      SMS_REAL_ALLOWLIST: ${SMS_REAL_ALLOWLIST:?run scripts/live_local.py init}
+      SMS_WEBHOOK_SECRET: ${SMS_WEBHOOK_SECRET:?run scripts/live_local.py init}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_FROM_NUMBER: ${TWILIO_FROM_NUMBER:-}
+    configs:
+      - source: host-keys
+        target: /azure-functions-host/Secrets/host.json
+    depends_on:
+      storage:
+        condition: service_healthy
+
+  tunnel:
+    image: ngrok/ngrok:3-alpine
+    command: ["http", "functions:80", "--url=https://${NGROK_DOMAIN}", "--log=stdout"]
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:?run scripts/live_local.py init}
+    depends_on: [functions]
+
+configs:
+  host-keys:
+    content: |
+      {
+        "masterKey": {"name": "master", "value": "${FUNCTIONS_MASTER_KEY:?run scripts/live_local.py init}", "encrypted": false},
+        "functionKeys": [],
+        "systemKeys": [{"name": "mcp_extension", "value": "${MCP_EXTENSION_KEY:?run scripts/live_local.py init}", "encrypted": false}]
+      }
+
+volumes:
+  storage:
