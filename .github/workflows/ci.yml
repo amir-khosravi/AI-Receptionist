@@ -143,6 +143,45 @@ jobs:
         if: failure()
         run: docker compose logs
 
+  functions-container:
+    name: Functions host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The real Functions host, as in Azure: unit tests never load function_app.py through it.
+      # Throwaway values; the tunnel service is not started.
+      - name: Start the backend container
+        run: |
+          printf '%s\n' NGROK_DOMAIN=ci.invalid NGROK_AUTHTOKEN=unused SMS_REAL_ALLOWLIST=+10000000000 \
+            SMS_WEBHOOK_SECRET=ci "FUNCTIONS_MASTER_KEY=$(openssl rand -hex 24)" \
+            "MCP_EXTENSION_KEY=$(openssl rand -hex 24)" > .env.live
+          docker compose --env-file .env.live -f compose.live.yaml up --build --detach storage functions
+
+      - name: The MCP endpoint lists every tool, and only with its key
+        run: |
+          set -euo pipefail
+          . ./.env.live
+          list() {
+            curl --silent --max-time 20 -X POST http://127.0.0.1:7071/runtime/webhooks/mcp "$@" \
+              -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+              -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+          }
+          for _ in $(seq 40); do
+            tools=$(list -H "x-functions-key: $MCP_EXTENSION_KEY" | grep -o '"inputSchema"' | wc -l || true)
+            [ "$tools" = 10 ] && break
+            sleep 3
+          done
+          test "$tools" = 10
+          test "$(list -o /dev/null -w '%{http_code}')" = 401
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --env-file .env.live -f compose.live.yaml logs functions
+
   bicep:
     name: Bicep build and lint
     runs-on: ubuntu-24.04

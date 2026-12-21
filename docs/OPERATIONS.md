@@ -145,6 +145,7 @@ Invalid transitions raise `invalid_transition` and are covered by tests.
 | `mock` (default) | records + fake id | HMAC-SHA256 header `x-mock-signature` with `SMS_WEBHOOK_SECRET` | fully tested (unit, deployed E2E, Foundry E2E) |
 | `twilio` | REST Messages API | `X-Twilio-Signature` (HMAC-SHA1 over URL+params) | implemented, unit-tested signature; needs account/number |
 | `acs` | Azure Communication Services SDK | Event Grid `SMSReceived` + `?key=` shared secret, validation handshake handled | implemented; needs ACS resource + toll-free number verification |
+| `whatsapp` | Meta WhatsApp Cloud API, free-form text (24-hour window, ADR 0016) | `X-Hub-Signature-256` (HMAC-SHA256 with the app secret); GET handshake with `WHATSAPP_VERIFY_TOKEN` | implemented; settings `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET`; used by the live local setup, not in Bicep yet |
 
 Twilio **trial** accounts (new "free units" model): the API rejects custom
 bodies (error 572006) and only sends one of Twilio's predefined templates from
@@ -216,6 +217,8 @@ uv run mypy
 
 Add a dependency with `uv add <package>` (runtime) or `uv add --group dev <package>`;
 the pre-commit hook regenerates `backend/requirements.txt` from `uv.lock`.
+
+To run the whole backend locally against the real agent, Outlook and WhatsApp, see [LOCAL_LIVE.md](LOCAL_LIVE.md).
 
 `local.settings.json` is git-ignored. To run tools locally against the real
 token cache (needs `az login` and Storage Blob Data Owner on the storage

@@ -20,7 +20,7 @@ from support import (
 )
 
 from receptionist import models as m
-from receptionist.sms import InboundSms
+from receptionist.sms import DeliveryUpdate, InboundSms
 from receptionist.util import normalize_phone
 
 
@@ -252,3 +252,61 @@ def test_emergency_waits_for_the_other_technician_after_one_declines(wf):
     assert entity["status"] == m.AWAITING_TECHNICIAN and entity["offered_technicians"] == "tech_john"
     reply(wf, JOHN, "6pm")
     assert status_of(wf, token)["status"] == m.TECHNICIAN_PROPOSED_TIME
+
+
+# -- one phone shared by several technicians, and delivery receipts ----------------------------
+
+
+def test_a_reply_from_a_shared_phone_reaches_the_technician_who_holds_the_offer(wf):
+    for tech in wf.technicians():
+        wf.store.update("Technicians", tech | {"phone": JOHN})  # John is first in the table, Michael gets the job
+    token, phone, _ = to_awaiting(wf)
+
+    reply(wf, JOHN, "5:30 PM")
+
+    entity = status_of(wf, token, phone)
+    assert entity["status"] == m.TECHNICIAN_PROPOSED_TIME
+    assert entity["assigned_technician_id"] == "tech_michael"
+
+
+def test_stop_from_a_shared_phone_opts_out_everyone_on_it(wf):
+    for tech in wf.technicians():
+        wf.store.update("Technicians", tech | {"phone": JOHN})
+    token, phone, _ = to_awaiting(wf)
+
+    reply(wf, JOHN, "STOP")
+    before = len(wf.sms.sent)
+    drain_outbound(wf)
+
+    assert all(tech["sms_opt_out"] for tech in wf.technicians())
+    assert status_of(wf, token, phone)["status"] == m.FAILED
+    assert [s for s in wf.sms.sent[before:] if s["to"] == JOHN] == []
+
+
+def test_a_delivery_receipt_is_stored_on_its_message(wf):
+    to_awaiting(wf)
+    sent = wf.sms.sent[-1]
+
+    wf.record_delivery("whatsapp", DeliveryUpdate(sent["id"], "failed", "131047"))
+    wf.record_delivery("whatsapp", DeliveryUpdate("unknown'id", "read"))
+
+    [attempt] = wf.store.query("SmsMessages", f"provider_message_id eq '{sent['id']}'")
+    assert (attempt["status"], attempt["error"]) == ("failed", "131047")
+
+
+def test_two_replies_at_once_keep_the_hold_and_do_not_report_our_own_hold_as_busy(wf):
+    token, phone, _ = to_awaiting(wf)
+    entity = status_of(wf, token, phone)
+    # An unreadable message is handled while the calendar hold of the next one is being written.
+    wf.graph.on_create = lambda event: wf._clarify(wf._request(entity["RowKey"]), {"RowKey": "tech_michael"}, "")
+
+    reply(wf, MICHAEL, "5:30 PM")
+
+    entity = status_of(wf, token, phone)
+    assert entity["status"] == m.TECHNICIAN_PROPOSED_TIME
+    assert entity["clarifications_sent"] == 1
+    assert len(wf.graph.booked()) == 1
+    assert wf.graph.booked()[0]["id"] == entity["hold_event_id"]
+    drain_outbound(wf)
+    assert not any("already busy" in body for body in sent_to(wf, MICHAEL))
+    assert len(wf.graph.booked()) == 1

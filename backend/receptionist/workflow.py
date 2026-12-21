@@ -31,7 +31,7 @@ from .graph import (
 from .matching import rank_candidates, scheduled_overlap
 from .replies import default_duration, interpret_reply
 from .seed import ensure_seeded
-from .sms import InboundSms, SmsProvider
+from .sms import DeliveryUpdate, InboundSms, SmsProvider
 from .store import ConcurrencyConflict, Store, claim_idempotency, idempotency_seen, record_event
 from .util import (
     TORONTO_TZ,
@@ -70,6 +70,7 @@ EMERGENCY_REPLY_TIMEOUT_MINUTES = _env_int("EMERGENCY_REPLY_TIMEOUT_MINUTES", 5)
 EMERGENCY_FANOUT = _env_int("EMERGENCY_FANOUT", 2)
 EMERGENCY_HOLD_MINUTES = _env_int("EMERGENCY_HOLD_MINUTES", 60)
 # The confirm step holds a lease this long; a crashed caller's lease is taken over after it.
+ACCEPT_ATTEMPTS = 3  # tries to store a technician's offer while other messages change the request
 CONFIRM_LEASE_SECONDS = _env_int("CONFIRM_LEASE_SECONDS", 120)
 # How many "please reply YES, NO or a time" texts one request may send to a technician.
 MAX_CLARIFICATIONS = _env_int("MAX_CLARIFICATIONS", 2)
@@ -206,11 +207,9 @@ class Workflow:
     def technician(self, technician_id: str) -> dict | None:
         return self.store.get("Technicians", "technician", technician_id)
 
-    def technician_by_phone(self, phone: str) -> dict | None:
-        for tech in self.technicians():
-            if normalize_phone(tech.get("phone")) == phone:
-                return tech
-        return None
+    def technicians_by_phone(self, phone: str) -> list[dict]:
+        """Everyone reached on this number: a small business may share one phone."""
+        return [tech for tech in self.technicians() if normalize_phone(tech.get("phone")) == phone]
 
     def _request(self, request_id: str) -> dict:
         entity = self.store.get("ServiceRequests", "request", request_id)
@@ -457,7 +456,9 @@ class Workflow:
         _require(customer_name, "missing_name", "Customer name is required.")
         phone = normalize_phone(callback_phone)
         if not phone:
-            raise m.WorkflowError("invalid_phone", "A valid North American callback phone number is required.")
+            raise m.WorkflowError(
+                "invalid_phone", "A valid callback phone number is required (international numbers start with +)."
+            )
         _require(address, "missing_address", "Service address is required.")
         if service_type not in m.SERVICE_TYPES:
             raise m.WorkflowError("invalid_service_type", f"service_type must be one of {sorted(m.SERVICE_TYPES)}.")
@@ -873,26 +874,29 @@ class Workflow:
         return result
 
     def _handle_inbound(self, inbound: InboundSms) -> dict:
-        tech = self.technician_by_phone(inbound.from_phone)
-        if tech is None:
+        techs = self.technicians_by_phone(inbound.from_phone)
+        if not techs:
             logger.warning("SMS_INBOUND_UNKNOWN_SENDER from=%s", redact_phone(inbound.from_phone))
             return {"ignored": "unknown_sender"}
 
         today = self.clock().astimezone(TORONTO_TZ).date()
         interpretation = interpret_reply(inbound.body, today)
         if interpretation.intent == "opt_out":
-            tech.update(sms_opt_out=True, updated_at=iso_utc(self.clock()))
-            self.store.update("Technicians", tech)
-            logger.warning("SMS_OPT_OUT technician=%s", tech["RowKey"])
-            for entity in self._offers_for(tech["RowKey"]):
-                self._technician_out(entity, tech["RowKey"], "technician_opted_out", "technician")
+            for tech in techs:  # everyone first, so no request is re-offered to the same number
+                tech.update(sms_opt_out=True, updated_at=iso_utc(self.clock()))
+                self.store.update("Technicians", tech)
+                logger.warning("SMS_OPT_OUT technician=%s", tech["RowKey"])
+            for tech in techs:
+                for entity in self._offers_for(tech["RowKey"]):
+                    self._technician_out(entity, tech["RowKey"], "technician_opted_out", "technician")
             return {"opt_out": True}
 
-        entity = self._correlate(tech["RowKey"], interpretation.reply_code)
-        if entity is None:
-            self._store_inbound(None, tech, inbound, "uncorrelated")
-            logger.warning("SMS_INBOUND_UNCORRELATED technician=%s", tech["RowKey"])
+        match = self._correlate(techs, interpretation.reply_code)
+        if match is None:
+            self._store_inbound(None, techs[0], inbound, "uncorrelated")
+            logger.warning("SMS_INBOUND_UNCORRELATED technician=%s", techs[0]["RowKey"])
             return {"ignored": "no_pending_request"}
+        tech, entity = match
 
         window_start, window_end = self._window(entity)
         interpretation = interpret_reply(inbound.body, today, window_start, window_end)
@@ -972,28 +976,40 @@ class Workflow:
         )
         proposal_id = new_id("prop")
         others = [t for t in _csv(entity.get("offered_technicians")) if t != tech["RowKey"]]
-        try:
-            moved = self._transition(
-                entity,
-                m.TECHNICIAN_PROPOSED_TIME,
-                "technician_proposed",
-                {"technician_id": tech["RowKey"], "proposal_id": proposal_id, "start": start.isoformat()},
-                "technician",
-                assigned_technician_id=tech["RowKey"],
-                offered_technicians="",
-                proposed_start=start.isoformat(),
-                proposed_end=end.isoformat(),
-                hold_event_id=hold_event_id,
-                expires_at=iso_utc(hold_until),
-            )
-        except ConcurrencyConflict:
-            # another technician's reply won the same emergency job a moment earlier
-            self._queue_event_delete(entity, hold_event_id, "lost_race")
-            current = self._request(entity["RowKey"])
-            if current["status"] == m.AWAITING_TECHNICIAN:
-                raise  # something else changed: let the queue retry with fresh state
-            self._notify_technician(current, tech["RowKey"], notices.technician_job_taken(entity["reply_code"]))
-            return {"request": entity["RowKey"], "intent": intent, "taken": True}
+        for attempt in range(ACCEPT_ATTEMPTS):
+            try:
+                moved = self._transition(
+                    entity,
+                    m.TECHNICIAN_PROPOSED_TIME,
+                    "technician_proposed",
+                    {"technician_id": tech["RowKey"], "proposal_id": proposal_id, "start": start.isoformat()},
+                    "technician",
+                    assigned_technician_id=tech["RowKey"],
+                    offered_technicians="",
+                    proposed_start=start.isoformat(),
+                    proposed_end=end.isoformat(),
+                    hold_event_id=hold_event_id,
+                    expires_at=iso_utc(hold_until),
+                )
+                break
+            except ConcurrencyConflict:
+                current = self._request(entity["RowKey"])
+                same_offer = (
+                    current["status"] == m.AWAITING_TECHNICIAN
+                    and current["reply_code"] == entity["reply_code"]  # rescheduling issues a new code
+                    and tech["RowKey"] in _csv(current.get("offered_technicians"))
+                )
+                if same_offer and attempt < ACCEPT_ATTEMPTS - 1:
+                    # Something else on the request changed (say, a clarification for a message sent a
+                    # second earlier). Try again here: a queue retry would find our own hold in the way.
+                    entity = current
+                    continue
+                self._queue_event_delete(entity, hold_event_id, "lost_race")
+                if current["status"] == m.AWAITING_TECHNICIAN:
+                    raise  # let the queue retry with fresh state
+                # another technician's reply won the same emergency job a moment earlier
+                self._notify_technician(current, tech["RowKey"], notices.technician_job_taken(entity["reply_code"]))
+                return {"request": entity["RowKey"], "intent": intent, "taken": True}
         self.store.insert(
             "Proposals",
             {
@@ -1020,13 +1036,41 @@ class Workflow:
         mine = [r for r in rows if technician_id in _csv(r.get("offered_technicians"))]
         return sorted(mine, key=lambda r: r.get("updated_at", ""), reverse=True)
 
-    def _correlate(self, technician_id: str, reply_code: str | None) -> dict | None:
-        awaiting = self._offers_for(technician_id)
+    def _correlate(self, techs: list[dict], reply_code: str | None) -> tuple[dict, dict] | None:
+        """The (technician, request) a reply is about: by reply code, else the newest open offer."""
+        awaiting = [(tech, entity) for tech in techs for entity in self._offers_for(tech["RowKey"])]
+        awaiting.sort(key=lambda pair: pair[1].get("updated_at", ""), reverse=True)
         if reply_code:
-            for entity in awaiting:
-                if entity.get("reply_code") == reply_code:
-                    return entity
+            for pair in awaiting:
+                if pair[1].get("reply_code") == reply_code:
+                    return pair
         return awaiting[0] if awaiting else None
+
+    def record_delivery(self, provider: str, update: DeliveryUpdate) -> None:
+        """Store a provider's delivery receipt on the message it is about."""
+        message_id = _q(update.provider_message_id)
+        for attempt in self.store.query("SmsMessages", f"provider_message_id eq '{message_id}'", limit=1):
+            failed = update.status in ("failed", "undelivered")
+            attempt.update(
+                status=update.status or attempt.get("status"),
+                error=str(update.error or ""),
+                updated_at=iso_utc(self.clock()),
+            )
+            self.store.update("SmsMessages", attempt)
+            (logger.error if failed else logger.info)(
+                "SMS_DELIVERY_STATUS provider=%s status=%s error=%s request=%s",
+                provider,
+                update.status,
+                update.error or "",
+                attempt["PartitionKey"][-8:],
+            )
+            if failed:
+                logger.error(
+                    "SMS_DELIVERY_FAILURE request=%s technician=%s error=%s",
+                    attempt["PartitionKey"][-8:],
+                    attempt.get("technician_id"),
+                    update.error,
+                )
 
     def _store_inbound(self, request_id: str | None, tech: dict, inbound: InboundSms, intent: str) -> None:
         self.store.upsert(

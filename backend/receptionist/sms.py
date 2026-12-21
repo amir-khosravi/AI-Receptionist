@@ -5,8 +5,10 @@
 * ``TwilioSmsProvider`` - REST send + ``X-Twilio-Signature`` validation.
 * ``AcsSmsProvider`` - Azure Communication Services send + Event Grid
   ``SMSReceived`` events (validation handshake + shared secret query key).
+* ``WhatsAppProvider`` - WhatsApp messages through Meta's Cloud API, with
+  ``X-Hub-Signature-256`` validation (ADR 0016).
 
-Selection: ``SMS_PROVIDER`` = ``mock`` (default) | ``twilio`` | ``acs``.
+Selection: ``SMS_PROVIDER`` = ``mock`` (default) | ``twilio`` | ``acs`` | ``whatsapp``.
 With ``SMS_REAL_ALLOWLIST`` set (comma-separated E.164 numbers), a real provider only texts
 those numbers; every other message is recorded by the mock provider instead (``AllowlistSmsProvider``).
 That is the public-demo mode: the operator's own phone gets real texts, visitors' numbers never do.
@@ -29,6 +31,8 @@ from .util import iso_utc, mask_id, new_id, normalize_phone, redact_phone, secre
 
 logger = logging.getLogger("receptionist.sms")
 
+WHATSAPP_API_VERSION = os.environ.get("WHATSAPP_API_VERSION", "v23.0")
+
 
 @dataclass
 class SmsSendResult:
@@ -47,6 +51,13 @@ class InboundSms:
     to_phone: str | None
     body: str
     received_at: str
+
+
+@dataclass
+class DeliveryUpdate:
+    provider_message_id: str
+    status: str
+    error: str | None = None
 
 
 class SmsProvider(Protocol):
@@ -344,6 +355,117 @@ class AcsSmsProvider:
         return out
 
 
+# --------------------------------------------------------------------------- #
+# WhatsApp (Meta Cloud API)
+# --------------------------------------------------------------------------- #
+
+
+class WhatsAppProvider:
+    """Plain-text WhatsApp messages through Meta's Cloud API.
+
+    Free-form text is only delivered within 24 hours of the recipient's last message to the
+    business number. Outside that window Meta accepts the request and reports the failure
+    later, as a ``failed`` status (error 131047) on the webhook.
+    """
+
+    name = "whatsapp"
+
+    def __init__(self, phone_number_id=None, access_token=None, app_secret=None, verify_token=None, session=None):
+        import requests
+
+        self.phone_number_id = phone_number_id or os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")
+        self.access_token = access_token or secret_setting("WHATSAPP_ACCESS_TOKEN")
+        self.app_secret = app_secret or secret_setting("WHATSAPP_APP_SECRET")
+        self.verify_token = verify_token or secret_setting("WHATSAPP_VERIFY_TOKEN")
+        self.session = session or requests.Session()
+        if not (self.phone_number_id and self.access_token and self.app_secret):
+            raise RuntimeError(
+                "WhatsApp settings WHATSAPP_PHONE_NUMBER_ID/WHATSAPP_ACCESS_TOKEN/WHATSAPP_APP_SECRET are missing."
+            )
+
+    def send(self, to_phone: str, body: str, reference: str) -> SmsSendResult:
+        response = self.session.post(
+            f"https://graph.facebook.com/{WHATSAPP_API_VERSION}/{self.phone_number_id}/messages",
+            json={
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": to_phone.lstrip("+"),
+                "type": "text",
+                "text": {"body": body},
+            },
+            headers={"Authorization": f"Bearer {self.access_token}"},
+            timeout=30,
+        )
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+        if response.status_code >= 300:
+            code = (data.get("error") or {}).get("code")
+            # Meta's error code travels in the result: the workflow stores it and logs it with the request.
+            logger.error("SMS_SEND_FAILED provider=whatsapp reference=%s http=%s", reference, response.status_code)
+            return SmsSendResult(False, self.name, None, "failed", f"whatsapp_{response.status_code}_{code}")
+        message_id = (data.get("messages") or [{}])[0].get("id")
+        logger.info("SMS_SENT provider=whatsapp reference=%s", reference)
+        return SmsSendResult(True, self.name, message_id, "queued")
+
+    def verify_subscription(self, query: dict) -> str | None:
+        """Meta's GET handshake when the webhook is registered: the challenge to echo, or None."""
+        supplied = str(query.get("hub.verify_token", ""))
+        if (
+            query.get("hub.mode") != "subscribe"
+            or not self.verify_token
+            or not hmac.compare_digest(supplied.encode(), self.verify_token.encode())
+        ):
+            return None
+        return str(query.get("hub.challenge", ""))
+
+    @staticmethod
+    def sign(app_secret: str, raw_body: bytes) -> str:
+        return "sha256=" + hmac.new(app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+
+    def _verified_values(self, headers: dict, raw_body: bytes) -> list[dict]:
+        """The ``value`` of every change in a signed webhook that concerns our own number."""
+        signature = next((v for k, v in headers.items() if k.lower() == "x-hub-signature-256"), "")
+        if not hmac.compare_digest(signature.encode(), self.sign(self.app_secret, raw_body).encode()):
+            raise WebhookSignatureError("whatsapp signature invalid")
+        payload = json.loads(raw_body.decode("utf-8"))
+        values = [
+            change.get("value") or {} for entry in payload.get("entry", []) for change in entry.get("changes", [])
+        ]
+        return [v for v in values if (v.get("metadata") or {}).get("phone_number_id") == self.phone_number_id]
+
+    def parse_inbound(self, headers: dict, raw_body: bytes, url: str, query: dict) -> list[InboundSms]:
+        out = []
+        for value in self._verified_values(headers, raw_body):
+            for message in value.get("messages", []):
+                from_phone = normalize_phone("+" + str(message.get("from", "")))
+                if not from_phone or not message.get("id"):
+                    continue
+                out.append(
+                    InboundSms(
+                        self.name,
+                        message["id"],
+                        from_phone,
+                        normalize_phone("+" + str(value["metadata"].get("display_phone_number", ""))),
+                        # Anything but text (a photo, a voice note) gets the "could not read that" reply.
+                        str((message.get("text") or {}).get("body", "")),
+                        iso_utc(),
+                    )
+                )
+        return out
+
+    def parse_deliveries(self, headers: dict, raw_body: bytes) -> list[DeliveryUpdate]:
+        """Delivery receipts, which Meta posts to the same webhook as the messages."""
+        out = []
+        for value in self._verified_values(headers, raw_body):
+            for status in value.get("statuses", []):
+                errors = status.get("errors") or [{}]
+                code = errors[0].get("code")
+                out.append(DeliveryUpdate(status.get("id", ""), status.get("status", ""), str(code) if code else None))
+        return out
+
+
 class AllowlistSmsProvider:
     """Sends through the real provider only to allowlisted numbers; records every other message with the mock.
 
@@ -384,6 +506,8 @@ def get_provider() -> SmsProvider:
         real = TwilioSmsProvider()
     elif name == "acs":
         real = AcsSmsProvider()
+    elif name == "whatsapp":
+        real = WhatsAppProvider()
     else:
         return MockSmsProvider()
     allowlist = parse_allowlist(os.environ.get("SMS_REAL_ALLOWLIST"))
