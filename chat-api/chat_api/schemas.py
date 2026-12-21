@@ -28,5 +28,9 @@ class ChatResponse(BaseModel):
     retry_after_seconds: int | None = None
 
 
+class Info(BaseModel):
+    agent: Literal["live", "scripted"]
+
+
 class Health(BaseModel):
     status: Literal["ok", "unavailable"]

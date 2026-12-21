@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     session_ttl_seconds: int = Field(default=86_400, ge=60)
     # Upper bound on one agent turn; a second message in the same session waits for nothing and gets 409.
     session_lock_seconds: int = Field(default=90, ge=1)
-    # Folder with the standalone test page (web/test_client); served at / when set.
+    # Folder of static files served at / when set: web/test_client, or the built site (web/site/dist).
     test_client_dir: str = ""
     # Seconds between words of the fake agent's streamed reply.
     fake_agent_delay_seconds: float = Field(default=0.03, ge=0)

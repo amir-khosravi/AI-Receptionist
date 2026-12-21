@@ -1,8 +1,8 @@
 # Website integration contract — Nexroza chat widget
 
 The browser widget talks to one service: the chat API in [`chat-api/`](../chat-api/README.md).
-This document is the contract between them. `web/test_client/` is a minimal mobile test page
-that the chat API serves locally; the production widget implements the same contract.
+This document is the contract between them. The website in [`site/`](site/README.md)
+implements it; `test_client/` is a minimal test page for the JSON route.
 
 ## Topology (no secrets in the browser)
 
@@ -64,6 +64,11 @@ Otherwise `200 text/event-stream` with these events, each `data` a JSON object:
 
 Use `fetch` with a streamed body reader (the browser `EventSource` API cannot send a POST body).
 A stream that ends without `done` or `error` (connection lost) means the turn was not saved.
+
+### `GET /api/v1/info` — who is answering
+
+`{"agent": "live"}` for the Foundry agent, `{"agent": "scripted"}` for test replies. The page must label
+scripted replies as simulated.
 
 ### Health
 
