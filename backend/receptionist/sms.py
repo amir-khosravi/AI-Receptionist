@@ -403,8 +403,7 @@ class WhatsAppProvider:
         if response.status_code >= 300:
             code = (data.get("error") or {}).get("code")
             logger.error(
-                "SMS_SEND_FAILED provider=whatsapp to=%s reference=%s http=%s code=%s",
-                redact_phone(to_phone),
+                "SMS_SEND_FAILED provider=whatsapp reference=%s http=%s code=%s",
                 reference,
                 response.status_code,
                 code,
@@ -412,8 +411,7 @@ class WhatsAppProvider:
             return SmsSendResult(False, self.name, None, "failed", f"whatsapp_{response.status_code}_{code}")
         message_id = (data.get("messages") or [{}])[0].get("id")
         logger.info(
-            "SMS_SENT provider=whatsapp to=%s reference=%s provider_message_id=%s",
-            redact_phone(to_phone),
+            "SMS_SENT provider=whatsapp reference=%s provider_message_id=%s",
             reference,
             mask_id(message_id),
         )
