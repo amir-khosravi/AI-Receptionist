@@ -10,3 +10,9 @@ regexes = [
   '''4633458b-17de-408a-b874-0445c86b69e6''',
   '''b86a8fe4-44ce-4948-aee5-eccb2c155cd7''',
 ]
+
+[[allowlists]]
+description = "Key of the Azurite storage emulator's built-in development account: published by Microsoft, the same everywhere"
+regexes = [
+  '''Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==''',
+]
