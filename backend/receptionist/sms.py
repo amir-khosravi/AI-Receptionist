@@ -402,19 +402,11 @@ class WhatsAppProvider:
             data = {}
         if response.status_code >= 300:
             code = (data.get("error") or {}).get("code")
-            logger.error(
-                "SMS_SEND_FAILED provider=whatsapp reference=%s http=%s code=%s",
-                reference,
-                response.status_code,
-                code,
-            )
+            # Meta's error code travels in the result: the workflow stores it and logs it with the request.
+            logger.error("SMS_SEND_FAILED provider=whatsapp reference=%s http=%s", reference, response.status_code)
             return SmsSendResult(False, self.name, None, "failed", f"whatsapp_{response.status_code}_{code}")
         message_id = (data.get("messages") or [{}])[0].get("id")
-        logger.info(
-            "SMS_SENT provider=whatsapp reference=%s provider_message_id=%s",
-            reference,
-            mask_id(message_id),
-        )
+        logger.info("SMS_SENT provider=whatsapp reference=%s", reference)
         return SmsSendResult(True, self.name, message_id, "queued")
 
     def verify_subscription(self, query: dict) -> str | None:
