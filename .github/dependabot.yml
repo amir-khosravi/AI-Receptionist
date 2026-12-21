@@ -23,6 +23,17 @@ updates:
     commit-message:
       prefix: deps
 
+  - package-ecosystem: npm
+    directory: /web/site
+    schedule:
+      interval: weekly
+    groups:
+      site:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: deps
+
   # Base images of the chat API (pinned by digest) and the compose services.
   - package-ecosystem: docker
     directory: /chat-api

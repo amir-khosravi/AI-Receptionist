@@ -20,5 +20,6 @@ supersedes an earlier one and links back to it.
 | [0012](0012-chat-api-fastapi-container-redis.md) | Serve the web chat from a FastAPI container with state in Redis | Accepted |
 | [0013](0013-host-the-chat-api-on-container-apps.md) | Host the chat API on Container Apps, with managed Redis in prod and a sidecar in dev | Accepted (registry superseded by 0014) |
 | [0014](0014-low-cost-public-demo-environment.md) | Deploy one low-cost public demo environment by default; keep dev and prod as the path to scale | Accepted |
+| [0015](0015-website-and-simulated-booking.md) | One static website for the live agent, with a simulated booking on the real workflow | Accepted |
 
 New record: copy [0000-template.md](0000-template.md) to the next number.

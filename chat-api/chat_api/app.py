@@ -18,15 +18,15 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
-from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from .agent import Agent, AgentUnavailable, ContentFiltered, FakeAgent, FoundryAgent, TextDelta
-from .schemas import ChatRequest, ChatResponse, Health, Status
+from .schemas import ChatRequest, ChatResponse, Health, Info, Status
 from .settings import Settings
 from .state import EntraCredentialProvider, MemoryState, RedisState, Session, State, new_session_id
 
@@ -116,7 +116,9 @@ class _Turn:
     started: float
 
 
-def create_app(settings: Settings, services: Services | None = None) -> FastAPI:
+def create_app(settings: Settings, services: Services | None = None, extra_routes: APIRouter | None = None) -> FastAPI:
+    """``extra_routes`` lets the local demo (``demo/``) add its own; the deployed service has none."""
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         owned = services is None
@@ -298,6 +300,11 @@ def create_app(settings: Settings, services: Services | None = None) -> FastAPI:
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
+    @app.get("/api/v1/info", response_model=Info)
+    async def info() -> Info:
+        """Lets the page say when replies are scripted instead of coming from the live agent."""
+        return Info(agent="scripted" if settings.agent == "fake" else "live")
+
     @app.get("/healthz", response_model=Health, include_in_schema=False)
     async def healthz() -> Health:
         """Liveness: the process answers. Never checks dependencies, so a Redis blip does not restart replicas."""
@@ -309,12 +316,12 @@ def create_app(settings: Settings, services: Services | None = None) -> FastAPI:
         ready = await services_of(request).state.ping()
         return JSONResponse(Health(status="ok" if ready else "unavailable").model_dump(), 200 if ready else 503)
 
-    if settings.test_client_dir:
-        page = Path(settings.test_client_dir) / "index.html"
+    if extra_routes:
+        app.include_router(extra_routes)
 
-        @app.get("/", include_in_schema=False)
-        async def test_client() -> FileResponse:
-            return FileResponse(page, media_type="text/html; charset=utf-8")
+    if settings.test_client_dir:
+        # Last, because it answers every path the routes above did not.
+        app.mount("/", StaticFiles(directory=settings.test_client_dir, html=True), name="site")
 
     return app
 

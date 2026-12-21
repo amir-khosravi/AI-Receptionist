@@ -110,6 +110,43 @@ jobs:
             pytest-results.xml
           retention-days: 14
 
+  site:
+    name: Website
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/site/package-lock.json
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install locked dependencies
+        run: |
+          uv sync --locked
+          npm ci --prefix web/site
+
+      - name: Unit tests, type check and build
+        working-directory: web/site
+        run: |
+          npm test
+          npm run build
+
+      # Whole bookings in a browser, against the real booking code with simulated services (demo/).
+      - name: Browser tests
+        working-directory: web/site
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e
+
   container:
     name: Chat API image
     runs-on: ubuntu-24.04

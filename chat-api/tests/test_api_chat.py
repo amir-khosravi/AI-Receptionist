@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import date
+from pathlib import Path
 
 import pytest
 from conftest import Clock, RecordingAgent, unavailable
@@ -11,6 +13,8 @@ from fastapi.testclient import TestClient
 from httpx2 import Response
 
 from chat_api.agent import ContentFiltered
+from chat_api.app import Services, create_app
+from chat_api.settings import Settings
 from chat_api.state import MemoryState
 
 URL = "/api/v1/chat"
@@ -256,3 +260,27 @@ def test_requests_refused_earlier_do_not_use_the_daily_cap(client: TestClient, s
         client.post(URL, json={"message": ""})
 
     assert client.post(URL, json={"message": "hi"}).status_code == 200
+
+
+def test_info_says_whether_the_agent_is_scripted(client: TestClient, settings: Settings, agent: RecordingAgent) -> None:
+    live = settings.model_copy(update={"agent": "foundry"})
+    services = Services(agent=agent, state=MemoryState(), today=lambda: date(2026, 12, 17))
+
+    assert client.get("/api/v1/info").json() == {"agent": "scripted"}
+    with TestClient(create_app(live, services)) as live_client:
+        assert live_client.get("/api/v1/info").json() == {"agent": "live"}
+
+
+def test_static_folder_is_served_without_hiding_the_api(
+    settings: Settings, agent: RecordingAgent, tmp_path: Path
+) -> None:
+    (tmp_path / "index.html").write_text("<title>site</title>")
+    (tmp_path / "app.js").write_text("1")
+    served = settings.model_copy(update={"test_client_dir": str(tmp_path)})
+    services = Services(agent=agent, state=MemoryState(), today=lambda: date(2026, 12, 17))
+
+    with TestClient(create_app(served, services)) as site:
+        assert "<title>site</title>" in site.get("/").text
+        assert site.get("/app.js").status_code == 200
+        assert site.get("/healthz").json() == {"status": "ok"}
+        assert site.get("/..%2fpyproject.toml").status_code == 404

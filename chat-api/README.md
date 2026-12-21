@@ -29,6 +29,9 @@ uv run uvicorn chat_api.main:create --factory --port 8787 --reload
 CHAT_AGENT=fake CHAT_TEST_CLIENT_DIR=web/test_client uv run uvicorn chat_api.main:create --factory --port 8787
 ```
 
+To use the website instead of the test page, build it (`npm ci && npm run build` in `web/site`) and set
+`CHAT_TEST_CLIENT_DIR=web/site/dist`.
+
 The scripted agent (`CHAT_AGENT=fake`) walks a short fixed conversation that ends with a
 tracking reference (`NX-FAKE0001`) and streams word by word, so the frontend can be built and
 tested without Azure or model cost. Settings refuse it outside `CHAT_ENVIRONMENT=local`.
@@ -51,7 +54,7 @@ None is a secret.
 | `CHAT_DAILY_TURN_LIMIT` | `0` | Agent turns per UTC day across all clients; `0` is off. The public demo uses 100. |
 | `CHAT_SESSION_TTL_SECONDS` | `86400` | Idle time before a conversation is forgotten. |
 | `CHAT_AGENT_TIMEOUT_SECONDS` | `60` | Upper bound on one agent call. |
-| `CHAT_TEST_CLIENT_DIR` | | Serves `index.html` from this folder at `/` (local only). |
+| `CHAT_TEST_CLIENT_DIR` | | Serves this folder of static files at `/` (local only): `web/test_client`, or the built website `web/site/dist`. |
 | `CHAT_REDIS_AUTH` / `CHAT_REDIS_ENTRA_OBJECT_ID` | `none` / | `entra` signs in to Azure Managed Redis with the managed identity (`AZURE_CLIENT_ID` selects it); the object id is the Redis user name. |
 | `CHAT_TRUSTED_PROXY_HOPS` | `0` | Proxies in front that append to `X-Forwarded-For` (Container Apps ingress: `1`). The client address is that many entries from the right; left-hand entries are client-written and ignored. With `0`, behind a proxy every client shares one limit. |
 

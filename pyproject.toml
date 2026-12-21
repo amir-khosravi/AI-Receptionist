@@ -63,7 +63,8 @@ packages = ["backend/receptionist"]
 
 [tool.pytest.ini_options]
 # Unit tests only. Live Azure checks live in scripts/e2e/ and are never collected.
-testpaths = ["backend/tests", "chat-api/tests"]
+testpaths = ["backend/tests", "chat-api/tests", "demo/tests"]
+pythonpath = ["demo"]
 addopts = "-q --strict-markers"
 markers = [
     "integration: needs a local service such as Azurite or Redis; skipped when it is not configured",
@@ -94,12 +95,12 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["receptionist", "chat_api"]
+known-first-party = ["receptionist", "chat_api", "local_demo"]
 
 [tool.mypy]
 python_version = "3.13"
-files = ["backend", "chat-api"]
-mypy_path = ["backend", "chat-api", "chat-api/tests"]
+files = ["backend", "chat-api", "demo"]
+mypy_path = ["backend", "chat-api", "chat-api/tests", "demo"]
 explicit_package_bases = true
 warn_unused_ignores = true
 warn_redundant_casts = true

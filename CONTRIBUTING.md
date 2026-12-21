@@ -9,7 +9,8 @@ demo client, not the product name.
 - `backend/`      Azure Functions app: triggers in `function_app.py`, domain in `receptionist/`, unit tests in `tests/`
 - `agent/`        agent prompt (`instructions.md`, single source) and the published version JSON
 - `chat-api/`     web chat backend (FastAPI container, uv workspace member): `chat_api/` package, `tests/`, `Dockerfile`
-- `web/`          website integration contract and the standalone chat test page
+- `web/`          `site/` is the website (React, TypeScript, Vite); `INTEGRATION.md` its contract with the chat API; `test_client/` a bare test page
+- `demo/`         simulated booking for local use: the chat API with a scripted agent on the real `receptionist` workflow (never deployed)
 - `infra/`        Bicep for azd (`azure.yaml` is at the repo root, with the postprovision/postdeploy hooks); `infra/env/*.env` are the dev/prod settings
 - `.github/workflows/` CI (`ci.yml`), security scans (`security.yml`), OIDC deploy dev then approved prod (`deploy.yml`)
 - `scripts/`      operator tooling; `scripts/e2e/` are live checks against Azure, never unit tests
@@ -17,7 +18,7 @@ demo client, not the product name.
 
 ## Commands (from the repo root)
 - `uv sync` — install locked dependencies (Python 3.13 from `.python-version`)
-- `uv run pytest` — unit tests (`backend/tests` and `chat-api/tests` are collected)
+- `uv run pytest` — unit tests (`backend/tests`, `chat-api/tests` and `demo/tests` are collected)
 - `uv run ruff check . && uv run ruff format --check .`
 - `uv run mypy`
 - `uv run pre-commit run --all-files` — everything the commit hook runs
@@ -25,6 +26,8 @@ demo client, not the product name.
 - `AZURITE_CONNECTION_STRING=UseDevelopmentStorage=true uv run pytest -m integration` — store contract tests against Azurite
 - `REDIS_TEST_URL=redis://localhost:6379/0 uv run pytest -m integration chat-api/tests` — chat state contract tests against Redis
 - `docker compose up --build` — chat API + Redis locally with the scripted agent, test page on http://localhost:8787
+- `npm ci && npm run build` in `web/site`, then `uv run demo/run.py` — website with the simulated booking on http://localhost:8788
+- In `web/site`: `npm test` (unit), `npm run e2e` (Playwright, starts the simulated booking itself), `npm run dev` (hot reload)
 
 ## Rules
 - The model proposes, the server decides: every state change and identity check lives in code, never only in the prompt.
@@ -34,6 +37,7 @@ demo client, not the product name.
 - Tests use `MemoryStore`, `FakeGraph` and the injected clock; never call real Azure or send SMS from unit tests.
   Chat API tests use `MemoryState` or fakeredis and a stub agent.
 - The browser talks only to the chat API; it holds no booking logic and no secrets.
+- The website must always say when replies are simulated (`GET /api/v1/info`), and renders model output as text, never HTML.
 - Dependencies: `uv add`, never edit `backend/requirements.txt` (generated from `uv.lock`).
 - mypy has a ratchet list in `pyproject.toml`: remove a module once it passes, never add one.
 - New decision, new ADR in `docs/adr/` (copy `0000-template.md`).

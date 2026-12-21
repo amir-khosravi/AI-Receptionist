@@ -146,6 +146,20 @@ stateDiagram-v2
 - **Observable** — status history per request, Application Insights markers (`SERVICE_REQUEST_FAILED`, `SMS_DELIVERY_FAILURE`, `POISON_MESSAGE`, `BOOKING_FAILED`, …), 4 alert rules for ≈ US$2/month.
 - **Cheap to run** — Flex Consumption Functions + Table Storage + queues ≈ a few dollars a month; the model is pay‑per‑token.
 
+## Try it without Azure
+
+The website runs on your computer against the real booking code, with scripted replies in place of the AI
+agent and with recorded texts and an in-memory calendar in place of Twilio and Outlook. You play both the customer and the
+technician. Needs [uv](https://docs.astral.sh/uv/) and Node.js 22 or later:
+
+```bash
+npm --prefix web/site ci
+npm --prefix web/site run build
+uv run demo/run.py                        # http://localhost:8788
+```
+
+![The website after a booking: the chat, the technician's phone and the calendars side by side](docs/website.png)
+
 ## Quick start
 
 Prerequisites: [uv](https://docs.astral.sh/uv/) (it installs Python 3.13 for you), the Azure CLI and the Azure Developer CLI.
@@ -192,6 +206,8 @@ Dependencies live in `pyproject.toml` and are pinned in `uv.lock`; `backend/requ
 | Layer | Command | Covers |
 |---|---|---|
 | Unit | `uv run pytest` | validation, state machine, matching, OFF/SICK/VACATION exclusion, ON_CALL fallback, Toronto DST, duplicate webhooks, decline / timeout / fallback, confirmation, Graph failure, concurrency, secure lookup, injection, provider signatures |
+| Simulated booking | `uv run pytest demo/tests` | chat → offer by text → reply → hold → confirmation, plus decline, timeout, emergency, cancel |
+| Website | `npm test` and `npm run e2e` in `web/site` | stream parsing and error handling; whole bookings in a browser at desktop and phone size, with axe accessibility checks |
 | Storage contract | `AZURITE_CONNECTION_STRING=UseDevelopmentStorage=true uv run pytest -m integration` | the in-memory store and real Table Storage (Azurite) behave the same; runs in CI on every pull request |
 | Deployed workflow | `uv run scripts/e2e/mcp_workflow.py` | MCP → queues → signed webhook → status → Outlook event |
 | Full conversation | `uv run scripts/e2e/conversation.py` | the transcript above, through the real agent |
@@ -205,7 +221,8 @@ The `scripts/e2e/` checks call live Azure (and the hybrid one sends a real SMS),
 backend/     Azure Functions app: function_app.py (triggers) + receptionist/ (workflow, store, graph, sms, matching, replies) + tests/
 agent/       Foundry agent definition: instructions.md (the prompt) and agent-version.json (published version)
 chat-api/    web chat backend (FastAPI, container): sessions and rate limits in Redis, JSON and streaming routes
-web/         website integration contract + standalone chat test page
+web/         the website (site/, React + TypeScript), its contract with the chat API, a bare test page
+demo/        simulated booking for local use: the real booking code, scripted replies, nothing sent
 infra/       Bicep for azd (Function App, storage, identity, Key Vault, Foundry, chat API on Container Apps, Redis, monitoring & alerts) + env/ dev and prod settings
 .github/     CI, security scanning and OIDC deploy workflows (dev, then approved prod)
 scripts/     operator tooling (Outlook authorization, Foundry connection, Twilio) and e2e/ live checks
